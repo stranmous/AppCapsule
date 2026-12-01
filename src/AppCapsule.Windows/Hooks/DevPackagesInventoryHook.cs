@@ -1,0 +1,516 @@
+using System.Text;
+using System.Text.Json;
+using System.Text.Json.Serialization;
+using AppCapsule.Core.Adapters;
+using AppCapsule.Core.Diff;
+using AppCapsule.Core.Hooks;
+using AppCapsule.Core.Paths;
+using AppCapsule.Core.Primitives;
+using AppCapsule.Core.Sources;
+using AppCapsule.Core.Vault;
+
+namespace AppCapsule.Windows.Hooks;
+
+/// <summary>
+/// Captures installed developer tool and package manager inventories (<c>winget</c>, <c>scoop</c>,
+/// <c>choco</c>, <c>npm</c>, <c>pipx</c>, <c>cargo</c>, <c>dotnet</c>), gracefully skipping missing
+/// package managers and emitting <c>packages/dev-tools.json</c> alongside <c>winget/config.winget</c>.
+/// </summary>
+public sealed class DevPackagesInventoryHook : ICustomAdapterHook
+{
+    public const string DevToolsLogicalPath = "packages/dev-tools.json";
+    public const string WingetConfigLogicalPath = "winget/config.winget";
+
+    private static readonly TimeSpan WingetTimeout = TimeSpan.FromSeconds(20);
+
+    public string HookId => "dev-packages-inventory";
+
+    public async Task<PrimitiveCaptureResult> CaptureAsync(
+        AdapterManifest manifest,
+        AdapterItem item,
+        ICaptureSource source,
+        TokenizationContext tokenization,
+        CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(manifest);
+        ArgumentNullException.ThrowIfNull(item);
+        ArgumentNullException.ThrowIfNull(source);
+        ArgumentNullException.ThrowIfNull(tokenization);
+        ct.ThrowIfCancellationRequested();
+
+        if (source.SourceKind == SourceKind.OfflineDrive)
+        {
+            return new PrimitiveCaptureResult
+            {
+                SkippedOffline = true,
+                Warnings = ["Skipped developer package inventory during offline capture."]
+            };
+        }
+
+        var wingetResult = await ProbeWingetAsync(source, ct).ConfigureAwait(false);
+        if (wingetResult.SkippedOffline)
+        {
+            return new PrimitiveCaptureResult
+            {
+                SkippedOffline = true,
+                Warnings = ["Skipped developer package inventory during offline capture."]
+            };
+        }
+
+        var scoopPackages = await ProbeScoopAsync(source, ct).ConfigureAwait(false);
+        var chocoPackages = await ProbeChocoAsync(source, ct).ConfigureAwait(false);
+        var npmPackages = await ProbeNpmAsync(source, ct).ConfigureAwait(false);
+        var pipxPackages = await ProbePipxAsync(source, ct).ConfigureAwait(false);
+        var cargoPackages = await ProbeCargoAsync(source, ct).ConfigureAwait(false);
+        var dotnetTools = await ProbeDotnetToolsAsync(source, ct).ConfigureAwait(false);
+
+        var inventory = new DevToolsInventory(
+            WingetIds: wingetResult.Ids,
+            Scoop: scoopPackages,
+            Choco: chocoPackages,
+            NpmGlobal: npmPackages,
+            Pipx: pipxPackages,
+            Cargo: cargoPackages,
+            DotnetTools: dotnetTools);
+
+        var devToolsJson = JsonSerializer.SerializeToUtf8Bytes(
+            inventory,
+            DevToolsJsonContext.Default.DevToolsInventory);
+
+        var wingetYaml = WingetDscV3Exporter.GenerateDscV3Yaml(wingetResult.Ids);
+
+        return new PrimitiveCaptureResult
+        {
+            Payloads =
+            [
+                new CapturedPayload(
+                    item.Id,
+                    DevToolsLogicalPath,
+                    EntryKind.CliInventory,
+                    devToolsJson,
+                    SemanticFormat.Json),
+                new CapturedPayload(
+                    item.Id,
+                    WingetConfigLogicalPath,
+                    EntryKind.CliInventory,
+                    Encoding.UTF8.GetBytes(wingetYaml),
+                    SemanticFormat.PlainText)
+            ]
+        };
+    }
+
+    public Task<RestoreStageResult> StageRestoreAsync(
+        AdapterManifest manifest,
+        AdapterItem item,
+        IReadOnlyList<CapturedPayload> payloads,
+        ICaptureSource targetSource,
+        IReadOnlyDictionary<string, string> volumeRoots,
+        CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(manifest);
+        ArgumentNullException.ThrowIfNull(item);
+        ArgumentNullException.ThrowIfNull(payloads);
+        ArgumentNullException.ThrowIfNull(targetSource);
+        ArgumentNullException.ThrowIfNull(volumeRoots);
+        ct.ThrowIfCancellationRequested();
+
+        var commands = new List<string>();
+        var checklist = new List<string>();
+
+        foreach (var payload in payloads)
+        {
+            ct.ThrowIfCancellationRequested();
+
+            if (string.Equals(payload.LogicalPath, DevToolsLogicalPath, StringComparison.OrdinalIgnoreCase))
+            {
+                var inventory = JsonSerializer.Deserialize(payload.ContentBytes, DevToolsJsonContext.Default.DevToolsInventory);
+                if (inventory is null)
+                {
+                    continue;
+                }
+
+                AddToolCommands(commands, checklist, "scoop install", inventory.Scoop);
+                AddToolCommands(commands, checklist, "choco install -y", inventory.Choco);
+                AddToolCommands(commands, checklist, "npm install -g", inventory.NpmGlobal);
+                AddToolCommands(commands, checklist, "pipx install", inventory.Pipx);
+                AddToolCommands(commands, checklist, "cargo install", inventory.Cargo);
+                AddToolCommands(commands, checklist, "dotnet tool install -g", inventory.DotnetTools);
+            }
+            else if (string.Equals(payload.LogicalPath, WingetConfigLogicalPath, StringComparison.OrdinalIgnoreCase))
+            {
+                var yaml = Encoding.UTF8.GetString(payload.ContentBytes);
+                if (yaml.Contains("type: Microsoft.WinGet/Package", StringComparison.Ordinal))
+                {
+                    commands.Add("winget configure winget/config.winget");
+                    checklist.Add("Apply exported winget DSC v3 configuration: winget configure winget/config.winget");
+                }
+            }
+        }
+
+        return Task.FromResult(new RestoreStageResult
+        {
+            RecommendedCommands = commands.AsReadOnly(),
+            Checklist = checklist.AsReadOnly()
+        });
+    }
+
+    private static async Task<(IReadOnlyList<string> Ids, bool SkippedOffline)> ProbeWingetAsync(
+        ICaptureSource source,
+        CancellationToken ct)
+    {
+        var tempExportPath = Path.Combine(Path.GetTempPath(), $"appcapsule-winget-{Guid.NewGuid():N}.json");
+        using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        timeoutCts.CancelAfter(WingetTimeout);
+
+        try
+        {
+            var args = $"export -s winget -o \"{tempExportPath}\" --accept-source-agreements --disable-interactivity";
+            var res = await source.RunCliAsync("winget", args, timeoutCts.Token).ConfigureAwait(false);
+            if (res.SkippedOffline)
+            {
+                return ([], true);
+            }
+
+            if (File.Exists(tempExportPath))
+            {
+                var json = await File.ReadAllTextAsync(tempExportPath, ct).ConfigureAwait(false);
+                var ids = ParseWingetIdsFromJsonOrText(json);
+                return (ids, false);
+            }
+
+            if (res.ExitCode == 0 && !string.IsNullOrWhiteSpace(res.StdOut))
+            {
+                return (ParseWingetIdsFromJsonOrText(res.StdOut), false);
+            }
+
+            return ([], false);
+        }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+        {
+            return ([], false);
+        }
+        finally
+        {
+            if (File.Exists(tempExportPath))
+            {
+                try
+                {
+                    File.Delete(tempExportPath);
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    // Best-effort temp cleanup.
+                }
+            }
+        }
+    }
+
+    private static async Task<IReadOnlyList<DevPackageEntry>> ProbeScoopAsync(ICaptureSource source, CancellationToken ct)
+    {
+        var res = await source.RunCliAsync("scoop", "export", ct).ConfigureAwait(false);
+        if (res.SkippedOffline || res.ExitCode != 0 || string.IsNullOrWhiteSpace(res.StdOut))
+        {
+            return [];
+        }
+
+        try
+        {
+            using var doc = JsonDocument.Parse(res.StdOut);
+            if (!doc.RootElement.TryGetProperty("apps", out var apps) || apps.ValueKind != JsonValueKind.Array)
+            {
+                return [];
+            }
+
+            var list = new List<DevPackageEntry>();
+            foreach (var app in apps.EnumerateArray())
+            {
+                if (app.ValueKind != JsonValueKind.Object)
+                {
+                    continue;
+                }
+
+                var name = app.TryGetProperty("Name", out var n) ? n.GetString() : null;
+                var version = app.TryGetProperty("Version", out var v) ? v.GetString() : null;
+                if (!string.IsNullOrWhiteSpace(name))
+                {
+                    list.Add(new DevPackageEntry(name.Trim(), version?.Trim()));
+                }
+            }
+
+            return SortEntries(list);
+        }
+        catch (JsonException)
+        {
+            return [];
+        }
+    }
+
+    private static async Task<IReadOnlyList<DevPackageEntry>> ProbeChocoAsync(ICaptureSource source, CancellationToken ct)
+    {
+        var res = await source.RunCliAsync("choco", "list --local-only", ct).ConfigureAwait(false);
+        if (res.SkippedOffline || res.ExitCode != 0 || string.IsNullOrWhiteSpace(res.StdOut))
+        {
+            return [];
+        }
+
+        var list = new List<DevPackageEntry>();
+        foreach (var rawLine in SplitLines(res.StdOut))
+        {
+            if (rawLine.Contains("packages installed", StringComparison.OrdinalIgnoreCase) ||
+                rawLine.StartsWith("Chocolatey", StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
+            var parts = rawLine.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
+            if (parts.Length >= 2)
+            {
+                list.Add(new DevPackageEntry(parts[0], parts[1]));
+            }
+            else if (parts.Length == 1)
+            {
+                list.Add(new DevPackageEntry(parts[0], null));
+            }
+        }
+
+        return SortEntries(list);
+    }
+
+    private static async Task<IReadOnlyList<DevPackageEntry>> ProbeNpmAsync(ICaptureSource source, CancellationToken ct)
+    {
+        var res = await source.RunCliAsync("npm", "list -g --depth=0 --json", ct).ConfigureAwait(false);
+        if (res.SkippedOffline || res.ExitCode != 0 || string.IsNullOrWhiteSpace(res.StdOut))
+        {
+            return [];
+        }
+
+        try
+        {
+            using var doc = JsonDocument.Parse(res.StdOut);
+            if (!doc.RootElement.TryGetProperty("dependencies", out var deps) || deps.ValueKind != JsonValueKind.Object)
+            {
+                return [];
+            }
+
+            var list = new List<DevPackageEntry>();
+            foreach (var prop in deps.EnumerateObject())
+            {
+                var version = prop.Value.ValueKind == JsonValueKind.Object &&
+                              prop.Value.TryGetProperty("version", out var v) &&
+                              v.ValueKind == JsonValueKind.String
+                    ? v.GetString()
+                    : null;
+                list.Add(new DevPackageEntry(prop.Name, version));
+            }
+
+            return SortEntries(list);
+        }
+        catch (JsonException)
+        {
+            return [];
+        }
+    }
+
+    private static async Task<IReadOnlyList<DevPackageEntry>> ProbePipxAsync(ICaptureSource source, CancellationToken ct)
+    {
+        var res = await source.RunCliAsync("pipx", "list --json", ct).ConfigureAwait(false);
+        if (res.SkippedOffline || res.ExitCode != 0 || string.IsNullOrWhiteSpace(res.StdOut))
+        {
+            return [];
+        }
+
+        try
+        {
+            using var doc = JsonDocument.Parse(res.StdOut);
+            if (!doc.RootElement.TryGetProperty("venvs", out var venvs) || venvs.ValueKind != JsonValueKind.Object)
+            {
+                return [];
+            }
+
+            var list = new List<DevPackageEntry>();
+            foreach (var prop in venvs.EnumerateObject())
+            {
+                string? version = null;
+                if (prop.Value.TryGetProperty("metadata", out var meta) &&
+                    meta.TryGetProperty("main_package", out var mainPkg) &&
+                    mainPkg.TryGetProperty("package_version", out var verEl) &&
+                    verEl.ValueKind == JsonValueKind.String)
+                {
+                    version = verEl.GetString();
+                }
+
+                list.Add(new DevPackageEntry(prop.Name, version));
+            }
+
+            return SortEntries(list);
+        }
+        catch (JsonException)
+        {
+            return [];
+        }
+    }
+
+    private static async Task<IReadOnlyList<DevPackageEntry>> ProbeCargoAsync(ICaptureSource source, CancellationToken ct)
+    {
+        var res = await source.RunCliAsync("cargo", "install --list", ct).ConfigureAwait(false);
+        if (res.SkippedOffline || res.ExitCode != 0 || string.IsNullOrWhiteSpace(res.StdOut))
+        {
+            return [];
+        }
+
+        var list = new List<DevPackageEntry>();
+        var normalized = res.StdOut.Replace("\r\n", "\n", StringComparison.Ordinal).Replace('\r', '\n');
+        foreach (var rawLine in normalized.Split('\n'))
+        {
+            if (rawLine.Length == 0 || char.IsWhiteSpace(rawLine[0]))
+            {
+                continue;
+            }
+
+            var trimmed = rawLine.Trim().TrimEnd(':');
+            var parts = trimmed.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+            if (parts.Length >= 1)
+            {
+                var version = parts.Length >= 2 ? parts[1].TrimStart('v') : null;
+                list.Add(new DevPackageEntry(parts[0], version));
+            }
+        }
+
+        return SortEntries(list);
+    }
+
+    private static async Task<IReadOnlyList<DevPackageEntry>> ProbeDotnetToolsAsync(ICaptureSource source, CancellationToken ct)
+    {
+        var res = await source.RunCliAsync("dotnet", "tool list -g", ct).ConfigureAwait(false);
+        if (res.SkippedOffline || res.ExitCode != 0 || string.IsNullOrWhiteSpace(res.StdOut))
+        {
+            return [];
+        }
+
+        var list = new List<DevPackageEntry>();
+        var pastSeparator = false;
+        foreach (var line in SplitLines(res.StdOut))
+        {
+            if (line.StartsWith("---", StringComparison.Ordinal))
+            {
+                pastSeparator = true;
+                continue;
+            }
+
+            if (!pastSeparator)
+            {
+                continue;
+            }
+
+            var parts = line.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
+            if (parts.Length >= 2)
+            {
+                list.Add(new DevPackageEntry(parts[0], parts[1]));
+            }
+        }
+
+        return SortEntries(list);
+    }
+
+    private static IReadOnlyList<string> ParseWingetIdsFromJsonOrText(string raw)
+    {
+        var trimmed = raw.TrimStart();
+        if (trimmed.StartsWith('{'))
+        {
+            try
+            {
+                using var doc = JsonDocument.Parse(trimmed);
+                var ids = new List<string>();
+                if (doc.RootElement.TryGetProperty("Sources", out var sources) && sources.ValueKind == JsonValueKind.Array)
+                {
+                    foreach (var src in sources.EnumerateArray())
+                    {
+                        if (!src.TryGetProperty("Packages", out var pkgs) || pkgs.ValueKind != JsonValueKind.Array)
+                        {
+                            continue;
+                        }
+
+                        foreach (var pkg in pkgs.EnumerateArray())
+                        {
+                            if (pkg.TryGetProperty("PackageIdentifier", out var idEl) && idEl.ValueKind == JsonValueKind.String)
+                            {
+                                var id = idEl.GetString();
+                                if (!string.IsNullOrWhiteSpace(id))
+                                {
+                                    ids.Add(id.Trim());
+                                }
+                            }
+                        }
+                    }
+                }
+
+                return ids.Distinct(StringComparer.OrdinalIgnoreCase)
+                    .OrderBy(static id => id, StringComparer.OrdinalIgnoreCase)
+                    .ToList()
+                    .AsReadOnly();
+            }
+            catch (JsonException)
+            {
+                // Fall back to line parsing below.
+            }
+        }
+
+        return SplitLines(raw)
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .OrderBy(static id => id, StringComparer.OrdinalIgnoreCase)
+            .ToList()
+            .AsReadOnly();
+    }
+
+    private static IReadOnlyList<DevPackageEntry> SortEntries(List<DevPackageEntry> entries) =>
+        entries
+            .OrderBy(static e => e.Name, StringComparer.OrdinalIgnoreCase)
+            .ThenBy(static e => e.Name, StringComparer.Ordinal)
+            .ToList()
+            .AsReadOnly();
+
+    private static IEnumerable<string> SplitLines(string text)
+    {
+        var normalized = text.Replace("\r\n", "\n", StringComparison.Ordinal).Replace('\r', '\n');
+        foreach (var raw in normalized.Split('\n'))
+        {
+            var trimmed = raw.Trim();
+            if (trimmed.Length > 0)
+            {
+                yield return trimmed;
+            }
+        }
+    }
+
+    private static void AddToolCommands(
+        List<string> commands,
+        List<string> checklist,
+        string prefix,
+        IReadOnlyList<DevPackageEntry> entries)
+    {
+        foreach (var entry in entries)
+        {
+            var cmd = $"{prefix} {entry.Name}";
+            commands.Add(cmd);
+            checklist.Add($"Install package '{entry.Name}': {cmd}");
+        }
+    }
+}
+
+internal sealed record DevPackageEntry(string Name, string? Version);
+
+internal sealed record DevToolsInventory(
+    IReadOnlyList<string> WingetIds,
+    IReadOnlyList<DevPackageEntry> Scoop,
+    IReadOnlyList<DevPackageEntry> Choco,
+    IReadOnlyList<DevPackageEntry> NpmGlobal,
+    IReadOnlyList<DevPackageEntry> Pipx,
+    IReadOnlyList<DevPackageEntry> Cargo,
+    IReadOnlyList<DevPackageEntry> DotnetTools);
+
+[JsonSourceGenerationOptions(WriteIndented = true)]
+[JsonSerializable(typeof(DevToolsInventory))]
+[JsonSerializable(typeof(DevPackageEntry))]
+internal sealed partial class DevToolsJsonContext : JsonSerializerContext
+{
+}

@@ -1,0 +1,339 @@
+using System.Text;
+using AppCapsule.Core.Adapters;
+using AppCapsule.Core.Paths;
+using AppCapsule.Core.Sources;
+using AppCapsule.Core.Vault;
+using AppCapsule.Windows.Hooks;
+
+namespace AppCapsule.Windows.Tests;
+
+public sealed class WingetDscV3ExporterTests : IDisposable
+{
+    private readonly string _tempRoot = Path.Combine(
+        Path.GetTempPath(),
+        $"AppCapsule_DscV3Tests_{Guid.NewGuid():N}");
+
+    public WingetDscV3ExporterTests()
+    {
+        Directory.CreateDirectory(_tempRoot);
+    }
+
+    public void Dispose()
+    {
+        if (Directory.Exists(_tempRoot))
+        {
+            Directory.Delete(_tempRoot, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void GenerateDscV3Yaml_ContainsRequiredSchemaProcessorAndWingetPackageResources()
+    {
+        var yaml = WingetDscV3Exporter.GenerateDscV3Yaml(
+        [
+            "Microsoft.VisualStudioCode",
+            "Git.Git",
+            "microsoft.visualstudiocode",
+            "  ",
+            "OBSProject.OBSStudio"
+        ]);
+
+        Assert.Contains("$schema: https://aka.ms/dsc/schemas/v3/bundled/config/document.json", yaml, StringComparison.Ordinal);
+        Assert.Contains("identifier: dscv3", yaml, StringComparison.Ordinal);
+        Assert.Contains("type: Microsoft.WinGet/Package", yaml, StringComparison.Ordinal);
+        Assert.Contains("id: Git.Git", yaml, StringComparison.Ordinal);
+        Assert.Contains("id: Microsoft.VisualStudioCode", yaml, StringComparison.Ordinal);
+        Assert.Contains("id: OBSProject.OBSStudio", yaml, StringComparison.Ordinal);
+
+        // Deduplicated case-insensitively (3 unique packages, not 4).
+        var occurrences = yaml.Split("type: Microsoft.WinGet/Package", StringSplitOptions.None).Length - 1;
+        Assert.Equal(3, occurrences);
+    }
+
+    [Fact]
+    public void WindowsHookRegistry_CreateDefault_RegistersExactSixHooks()
+    {
+        var registry = WindowsHookRegistry.CreateDefault();
+
+        Assert.Equal(6, registry.Count);
+        Assert.True(registry.ContainsKey("vscode-extensions"));
+        Assert.True(registry.ContainsKey("windows-fonts"));
+        Assert.True(registry.ContainsKey("windows-env-path"));
+        Assert.True(registry.ContainsKey("windows-scheduled-tasks"));
+        Assert.True(registry.ContainsKey("ssh-fingerprint"));
+        Assert.True(registry.ContainsKey("dev-packages-inventory"));
+    }
+
+    [Fact]
+    public async Task DevPackagesInventoryHook_SkipsMissingManagersGracefully_AndEmitsDevToolsAndWingetDscV3()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var hook = new DevPackagesInventoryHook();
+
+        var source = new FakeCliSource(new Dictionary<string, CliExecutionResult>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["winget"] = new(0, "Git.Git\nMicrosoft.WindowsTerminal\n", string.Empty, false),
+            ["dotnet"] = new(0, "Package Id      Version      Commands\n----------------------------------------\ndotnet-ef       10.0.0       dotnet-ef\n", string.Empty, false),
+            ["scoop"] = new(127, string.Empty, "not found", false),
+            ["choco"] = new(127, string.Empty, "not found", false),
+            ["npm"] = new(0, "{\"dependencies\":{\"typescript\":{\"version\":\"5.8.0\"}}}", string.Empty, false),
+            ["pipx"] = new(127, string.Empty, "not found", false),
+            ["cargo"] = new(127, string.Empty, "not found", false)
+        });
+
+        var manifest = new AdapterManifest
+        {
+            SchemaVersion = 1,
+            Id = "system-dev-packages",
+            Name = "Dev Packages",
+            Category = AdapterCategory.System,
+            SupportLevel = SupportLevel.InventoryOnly,
+            Items = [new AdapterItem { Id = "inventory", Type = Core.Adapters.PrimitiveType.CustomHook, HookId = "dev-packages-inventory" }]
+        };
+
+        var result = await hook.CaptureAsync(
+            manifest,
+            manifest.Items[0],
+            source,
+            new TokenizationContext(new Dictionary<KnownFolderToken, string>(), []),
+            ct);
+
+        Assert.False(result.SkippedOffline);
+        var devToolsPayload = Assert.Single(result.Payloads, p => p.LogicalPath == "packages/dev-tools.json");
+        var wingetPayload = Assert.Single(result.Payloads, p => p.LogicalPath == "winget/config.winget");
+
+        var devToolsJson = Encoding.UTF8.GetString(devToolsPayload.ContentBytes);
+        Assert.Contains("dotnet-ef", devToolsJson, StringComparison.Ordinal);
+        Assert.Contains("typescript", devToolsJson, StringComparison.Ordinal);
+
+        var wingetYaml = Encoding.UTF8.GetString(wingetPayload.ContentBytes);
+        Assert.Contains("$schema: https://aka.ms/dsc/schemas/v3/bundled/config/document.json", wingetYaml, StringComparison.Ordinal);
+        Assert.Contains("Git.Git", wingetYaml, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task SshFingerprintHook_NeverCapturesRawPrivateKeys_AndCapturesPublicKeysAndManifest()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var hook = new SshFingerprintHook();
+
+        var sourceProfile = Path.Combine(_tempRoot, "src-user");
+        var sourceSsh = Path.Combine(sourceProfile, ".ssh");
+        Directory.CreateDirectory(sourceSsh);
+
+        const string fakePrivateKey = "-----BEGIN OPENSSH PRIVATE KEY-----\nPRIVATE-SECRET-DO-NOT-CAPTURE\n-----END OPENSSH PRIVATE KEY-----\n";
+        const string fakePubKey = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl test@workstation\n";
+        await File.WriteAllTextAsync(Path.Combine(sourceSsh, "id_ed25519"), fakePrivateKey, ct);
+        await File.WriteAllTextAsync(Path.Combine(sourceSsh, "id_ed25519.pub"), fakePubKey, ct);
+        await File.WriteAllTextAsync(Path.Combine(sourceSsh, "config"), "Host github.com\n  IdentityFile ~/.ssh/id_ed25519\n", ct);
+        await File.WriteAllTextAsync(Path.Combine(sourceSsh, "known_hosts"), "github.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl\n", ct);
+
+        var source = new DiskBackedFakeSource(sourceProfile, new Dictionary<string, CliExecutionResult>());
+        var manifest = new AdapterManifest
+        {
+            SchemaVersion = 1,
+            Id = "system-ssh-safe",
+            Name = "SSH Safe",
+            Category = AdapterCategory.System,
+            SupportLevel = SupportLevel.Verified,
+            Items = [new AdapterItem { Id = "ssh", Type = PrimitiveType.CustomHook, HookId = "ssh-fingerprint" }]
+        };
+
+        var capture = await hook.CaptureAsync(
+            manifest,
+            manifest.Items[0],
+            source,
+            new TokenizationContext(new Dictionary<KnownFolderToken, string> { [KnownFolderToken.UserProfile] = sourceProfile }, []),
+            ct);
+
+        Assert.Contains(capture.Payloads, p => p.LogicalPath == "{{USERPROFILE}}/.ssh/config");
+        Assert.Contains(capture.Payloads, p => p.LogicalPath == "{{USERPROFILE}}/.ssh/known_hosts");
+        Assert.Contains(capture.Payloads, p => p.LogicalPath == "{{USERPROFILE}}/.ssh/id_ed25519.pub");
+        var metaPayload = Assert.Single(capture.Payloads, p => p.EntryKind == EntryKind.Metadata);
+
+        foreach (var p in capture.Payloads)
+        {
+            var text = Encoding.UTF8.GetString(p.ContentBytes);
+            Assert.DoesNotContain("PRIVATE-SECRET-DO-NOT-CAPTURE", text, StringComparison.Ordinal);
+            Assert.DoesNotContain("OPENSSH PRIVATE KEY", text, StringComparison.Ordinal);
+        }
+
+        var metaText = Encoding.UTF8.GetString(metaPayload.ContentBytes);
+        Assert.Contains("id_ed25519", metaText, StringComparison.Ordinal);
+        Assert.Contains("SHA256:", metaText, StringComparison.Ordinal);
+
+        var targetProfile = Path.Combine(_tempRoot, "target-user");
+        Directory.CreateDirectory(targetProfile);
+        var target = new DiskBackedFakeSource(targetProfile, new Dictionary<string, CliExecutionResult>());
+
+        var stage = await hook.StageRestoreAsync(
+            manifest,
+            manifest.Items[0],
+            capture.Payloads,
+            target,
+            new Dictionary<string, string>(),
+            ct);
+
+        Assert.Equal(3, stage.FileWrites.Count);
+        Assert.Contains(stage.MissingReferencedPaths, p => p.EndsWith("id_ed25519", StringComparison.OrdinalIgnoreCase));
+        Assert.NotEmpty(stage.Checklist);
+    }
+
+    [Fact]
+    public async Task VsCodeExtensions_WindowsScheduledTasks_And_WindowsFontsHooks_WorkEndToEnd()
+    {
+        var ct = TestContext.Current.CancellationToken;
+
+        // 1. VsCodeExtensionsHook
+        var vscodeHook = new VsCodeExtensionsHook();
+        var vsManifest = new AdapterManifest
+        {
+            SchemaVersion = 1,
+            Id = "vscode",
+            Name = "VS Code",
+            Category = AdapterCategory.Dev,
+            SupportLevel = SupportLevel.Verified,
+            Items = [new AdapterItem { Id = "ext", Type = PrimitiveType.CustomHook, HookId = "vscode-extensions" }]
+        };
+        var vsSource = new FakeCliSource(new Dictionary<string, CliExecutionResult>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["code"] = new(0, "ms-dotnettools.csharp@2.50.0\nesbenp.prettier-vscode@11.0.0\n", string.Empty, false)
+        });
+        var vsTarget = new FakeCliSource(new Dictionary<string, CliExecutionResult>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["code"] = new(0, "ms-dotnettools.csharp@2.40.0\n", string.Empty, false)
+        });
+
+        var vsCapture = await vscodeHook.CaptureAsync(vsManifest, vsManifest.Items[0], vsSource, new TokenizationContext(new Dictionary<KnownFolderToken, string>(), []), ct);
+        var vsStage = await vscodeHook.StageRestoreAsync(vsManifest, vsManifest.Items[0], vsCapture.Payloads, vsTarget, new Dictionary<string, string>(), ct);
+        var installCmd = Assert.Single(vsStage.RecommendedCommands);
+        Assert.Equal("code --install-extension esbenp.prettier-vscode@11.0.0", installCmd);
+
+        // 2. WindowsScheduledTasksHook (filters out \Microsoft\ tasks)
+        var tasksHook = new WindowsScheduledTasksHook();
+        const string tasksXml = """
+            <Tasks>
+              <Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
+                <RegistrationInfo><URI>\Microsoft\Windows\UpdateOrchestrator\Schedule</URI></RegistrationInfo>
+              </Task>
+              <Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
+                <RegistrationInfo><URI>\MyTools\DailySync</URI></RegistrationInfo>
+              </Task>
+            </Tasks>
+            """;
+        var taskProfile = Path.Combine(_tempRoot, "task-user");
+        Directory.CreateDirectory(taskProfile);
+        var taskSource = new DiskBackedFakeSource(taskProfile, new Dictionary<string, CliExecutionResult>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["schtasks"] = new(0, tasksXml, string.Empty, false)
+        });
+        var taskManifest = new AdapterManifest
+        {
+            SchemaVersion = 1,
+            Id = "system-startup-tasks",
+            Name = "Startup Tasks",
+            Category = AdapterCategory.System,
+            SupportLevel = SupportLevel.Verified,
+            Items = [new AdapterItem { Id = "tasks", Type = PrimitiveType.CustomHook, HookId = "windows-scheduled-tasks" }]
+        };
+
+        var taskCapture = await tasksHook.CaptureAsync(taskManifest, taskManifest.Items[0], taskSource, new TokenizationContext(new Dictionary<KnownFolderToken, string>(), []), ct);
+        var taskPayload = Assert.Single(taskCapture.Payloads);
+        Assert.Equal("tasks://MyTools/DailySync.xml", taskPayload.LogicalPath);
+
+        var taskTarget = new DiskBackedFakeSource(taskProfile, new Dictionary<string, CliExecutionResult>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["schtasks"] = new(0, string.Empty, string.Empty, false)
+        });
+        var taskStage = await tasksHook.StageRestoreAsync(taskManifest, taskManifest.Items[0], taskCapture.Payloads, taskTarget, new Dictionary<string, string>(), ct);
+        Assert.Single(taskStage.FileWrites);
+        Assert.Contains(taskStage.RecommendedCommands, c => c.Contains("schtasks /create /tn \"\\MyTools\\DailySync\"", StringComparison.Ordinal));
+
+        // 3. WindowsFontsHook (non-elevated helper + capture/stage)
+        Assert.Equal(0, WindowsFontsHook.RegisterUserFont(Path.Combine(_tempRoot, "missing.ttf")));
+        var fontProfile = Path.Combine(_tempRoot, "font-user");
+        var fontsDir = Path.Combine(fontProfile, "AppData", "Local", "Microsoft", "Windows", "Fonts");
+        Directory.CreateDirectory(fontsDir);
+        await File.WriteAllBytesAsync(Path.Combine(fontsDir, "Demo.ttf"), [0x00, 0x01, 0x00, 0x00], ct);
+
+        var fontSource = new DiskBackedFakeSource(fontProfile, new Dictionary<string, CliExecutionResult>());
+        var fontManifest = new AdapterManifest
+        {
+            SchemaVersion = 1,
+            Id = "system-fonts",
+            Name = "User Fonts",
+            Category = AdapterCategory.System,
+            SupportLevel = SupportLevel.Verified,
+            Items = [new AdapterItem { Id = "fonts", Type = PrimitiveType.CustomHook, HookId = "windows-fonts" }]
+        };
+        var fontHook = new WindowsFontsHook();
+        var fontCapture = await fontHook.CaptureAsync(
+            fontManifest,
+            fontManifest.Items[0],
+            fontSource,
+            new TokenizationContext(
+                new Dictionary<KnownFolderToken, string>
+                {
+                    [KnownFolderToken.UserProfile] = fontProfile,
+                    [KnownFolderToken.LocalAppData] = Path.Combine(fontProfile, "AppData", "Local")
+                },
+                []),
+            ct);
+        var fontFilePayload = Assert.Single(fontCapture.Payloads, p => p.EntryKind == EntryKind.File);
+        Assert.Equal("{{LOCALAPPDATA}}/Microsoft/Windows/Fonts/Demo.ttf", fontFilePayload.LogicalPath);
+
+        var fontStage = await fontHook.StageRestoreAsync(fontManifest, fontManifest.Items[0], fontCapture.Payloads, fontSource, new Dictionary<string, string>(), ct);
+        Assert.Single(fontStage.FileWrites);
+    }
+
+    private sealed class DiskBackedFakeSource(
+        string userProfile,
+        IReadOnlyDictionary<string, CliExecutionResult> responses) : ICaptureSource
+    {
+        public SourceKind SourceKind => SourceKind.Live;
+        public MachineRecord GetMachineMetadata() => new() { MachineId = "m", Hostname = "h", WindowsVersion = "10.0", Username = "u" };
+        public IReadOnlyList<string> DiscoverUsers() => ["u"];
+
+        public string? ResolveKnownFolder(KnownFolderToken token, string? channel = null) => token switch
+        {
+            KnownFolderToken.UserProfile => userProfile,
+            KnownFolderToken.AppData => Path.Combine(userProfile, "AppData", "Roaming"),
+            KnownFolderToken.LocalAppData => Path.Combine(userProfile, "AppData", "Local"),
+            _ => null
+        };
+
+        public IReadOnlyList<KnownVolumeInfo> GetFixedVolumes() => [];
+        public bool FileExists(string path) => File.Exists(path);
+        public Stream OpenRead(string path) => File.OpenRead(path);
+
+        public IEnumerable<string> EnumerateFiles(string root, string includeGlob) =>
+            Directory.Exists(root) ? Directory.EnumerateFiles(root, "*", SearchOption.AllDirectories) : [];
+
+        public RegistryTreeSnapshot? ReadRegistrySubtree(RegistryRoot root, string subKeyPath, string? msixPackageFamily = null) => null;
+        public byte[] ReadSqliteDatabaseBytes(string dbPath) => throw new FileNotFoundException(dbPath);
+        public Task<CliExecutionResult> RunCliAsync(string executable, string args, CancellationToken ct) =>
+            Task.FromResult(responses.TryGetValue(executable, out var r)
+                ? r
+                : new CliExecutionResult(127, string.Empty, "missing", false));
+        public IReadOnlyList<InstalledChannelInfo> DetectChannels(AdapterManifest manifest) => [];
+    }
+
+    private sealed class FakeCliSource(IReadOnlyDictionary<string, CliExecutionResult> responses) : ICaptureSource
+    {
+        public SourceKind SourceKind => SourceKind.Live;
+        public MachineRecord GetMachineMetadata() => new() { MachineId = "m", Hostname = "h", WindowsVersion = "10.0", Username = "u" };
+        public IReadOnlyList<string> DiscoverUsers() => ["u"];
+        public string? ResolveKnownFolder(KnownFolderToken token, string? channel = null) => null;
+        public IReadOnlyList<KnownVolumeInfo> GetFixedVolumes() => [];
+        public bool FileExists(string path) => false;
+        public Stream OpenRead(string path) => throw new FileNotFoundException(path);
+        public IEnumerable<string> EnumerateFiles(string root, string includeGlob) => [];
+        public RegistryTreeSnapshot? ReadRegistrySubtree(RegistryRoot root, string subKeyPath, string? msixPackageFamily = null) => null;
+        public byte[] ReadSqliteDatabaseBytes(string dbPath) => throw new FileNotFoundException(dbPath);
+        public Task<CliExecutionResult> RunCliAsync(string executable, string args, CancellationToken ct) =>
+            Task.FromResult(responses.TryGetValue(executable, out var r)
+                ? r
+                : new CliExecutionResult(127, string.Empty, "missing", false));
+        public IReadOnlyList<InstalledChannelInfo> DetectChannels(AdapterManifest manifest) => [];
+    }
+}

@@ -1,0 +1,1417 @@
+using System.ComponentModel;
+using System.Diagnostics;
+using System.Globalization;
+using System.Security.Cryptography;
+using System.Security.Principal;
+using System.Text;
+using System.Text.Encodings.Web;
+using System.Text.Json;
+using System.Text.Json.Serialization;
+using System.Text.RegularExpressions;
+using AppCapsule.Core.Adapters;
+using AppCapsule.Core.Paths;
+using AppCapsule.Core.Security;
+using AppCapsule.Core.Sources;
+using AppCapsule.Core.Vault;
+using Microsoft.Extensions.FileSystemGlobbing;
+using Microsoft.Win32;
+using CoreRegistryValueKind = AppCapsule.Core.Sources.RegistryValueKind;
+using NativeRegistryValueKind = Microsoft.Win32.RegistryValueKind;
+
+namespace AppCapsule.Windows;
+
+/// <summary>
+/// Live Windows 10/11 implementation of <see cref="ICaptureSource"/> supporting standard-user capture
+/// as well as explicit <c>--target-user</c> profile resolution under Over-The-Shoulder UAC.
+/// </summary>
+public sealed class LiveWindowsSource : ICaptureSource
+{
+    private readonly string _effectiveUsername;
+    private readonly string? _targetUserSid;
+    private readonly IReadOnlyDictionary<KnownFolderToken, string> _knownFolders;
+    private readonly Lazy<IReadOnlyList<InstalledChannelInfo>> _discoveredMsixPackages;
+    private readonly Lazy<IReadOnlyList<UninstallEntry>> _uninstallEntries;
+
+    public LiveWindowsSource(string? targetUsername = null)
+    {
+        var currentUser = Environment.UserName;
+        var currentProfile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+        var currentAppData = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
+        var currentLocalAppData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+
+        if (string.IsNullOrWhiteSpace(targetUsername) ||
+            string.Equals(targetUsername.Trim(), currentUser, StringComparison.OrdinalIgnoreCase))
+        {
+            _effectiveUsername = currentUser;
+            _targetUserSid = TryGetCurrentUserSid();
+            _knownFolders = BuildKnownFolders(currentProfile, currentAppData, currentLocalAppData);
+        }
+        else
+        {
+            var requestedUser = targetUsername.Trim();
+            var (profilePath, userSid) = ResolveTargetUserProfile(requestedUser, currentProfile);
+            _effectiveUsername = requestedUser;
+            _targetUserSid = userSid;
+            _knownFolders = BuildKnownFolders(
+                profilePath,
+                Path.Combine(profilePath, "AppData", "Roaming"),
+                Path.Combine(profilePath, "AppData", "Local"));
+        }
+
+        _discoveredMsixPackages = new Lazy<IReadOnlyList<InstalledChannelInfo>>(() =>
+        {
+            var localAppData = ResolveKnownFolder(KnownFolderToken.LocalAppData);
+            if (string.IsNullOrWhiteSpace(localAppData))
+            {
+                return [];
+            }
+
+            return MsixPackageInspector.DiscoverPackages(Path.Combine(localAppData, "Packages"));
+        });
+
+        _uninstallEntries = new Lazy<IReadOnlyList<UninstallEntry>>(LoadUninstallEntries);
+    }
+
+    public SourceKind SourceKind => SourceKind.Live;
+
+    public MachineRecord GetMachineMetadata()
+    {
+        var hostname = Environment.MachineName;
+        var windowsVersion = ReadWindowsVersionString();
+        var machineGuid = ReadMachineGuid() ?? hostname;
+        var identitySeed = $"{machineGuid}|{_targetUserSid ?? _effectiveUsername}";
+        var machineId = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(identitySeed)));
+
+        return new MachineRecord
+        {
+            MachineId = machineId,
+            Hostname = hostname,
+            WindowsVersion = windowsVersion,
+            Username = _effectiveUsername,
+            IsOfflineSource = false,
+            FirstSeenUtc = DateTimeOffset.UtcNow
+        };
+    }
+
+    public IReadOnlyList<string> DiscoverUsers() => [_effectiveUsername];
+
+    public string? ResolveKnownFolder(KnownFolderToken token, string? channel = null) =>
+        _knownFolders.TryGetValue(token, out var path) ? path : null;
+
+    public IReadOnlyList<KnownVolumeInfo> GetFixedVolumes()
+    {
+        var systemDriveLetter = TryGetSystemDriveLetter();
+        var result = new List<KnownVolumeInfo>();
+        var usedAliases = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        foreach (var drive in DriveInfo.GetDrives())
+        {
+            if (drive.DriveType != DriveType.Fixed || !drive.IsReady)
+            {
+                continue;
+            }
+
+            if (string.IsNullOrWhiteSpace(drive.Name) || !char.IsAsciiLetter(drive.Name[0]))
+            {
+                continue;
+            }
+
+            var letter = char.ToUpperInvariant(drive.Name[0]);
+            if (systemDriveLetter is { } sysLetter && letter == sysLetter)
+            {
+                continue;
+            }
+
+            string? label = null;
+            try
+            {
+                if (!string.IsNullOrWhiteSpace(drive.VolumeLabel))
+                {
+                    label = drive.VolumeLabel.Trim();
+                }
+            }
+            catch (IOException)
+            {
+                label = null;
+            }
+
+            var baseAlias = SanitizeVolumeAlias(label, letter);
+            var alias = usedAliases.Add(baseAlias) ? baseAlias : $"{baseAlias}_{letter}";
+            result.Add(new KnownVolumeInfo(alias, label, Serial: null, $"{letter}:"));
+        }
+
+        return result.AsReadOnly();
+    }
+
+    public bool FileExists(string path) =>
+        !string.IsNullOrWhiteSpace(path) && File.Exists(path);
+
+    public Stream OpenRead(string path)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(path);
+        return new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+    }
+
+    public IEnumerable<string> EnumerateFiles(string root, string includeGlob)
+    {
+        if (string.IsNullOrWhiteSpace(root))
+        {
+            return [];
+        }
+
+        var pattern = string.IsNullOrWhiteSpace(includeGlob) ? "**/*" : includeGlob.Trim();
+
+        if (File.Exists(root))
+        {
+            var fullFile = Path.GetFullPath(root);
+            var matcher = new Matcher(StringComparison.OrdinalIgnoreCase);
+            matcher.AddInclude(pattern);
+            return matcher.Match(Path.GetFileName(fullFile)).HasMatches ? [fullFile] : [];
+        }
+
+        if (!Directory.Exists(root))
+        {
+            return [];
+        }
+
+        var fullRoot = Path.GetFullPath(root);
+        var dirMatcher = new Matcher(StringComparison.OrdinalIgnoreCase);
+        dirMatcher.AddInclude(pattern);
+
+        var matched = new List<string>();
+        try
+        {
+            var options = new EnumerationOptions
+            {
+                RecurseSubdirectories = true,
+                IgnoreInaccessible = true
+            };
+
+            foreach (var file in Directory.EnumerateFiles(fullRoot, "*", options))
+            {
+                var rel = Path.GetRelativePath(fullRoot, file).Replace('\\', '/');
+                if (dirMatcher.Match(rel).HasMatches)
+                {
+                    matched.Add(file);
+                }
+            }
+        }
+        catch (Exception ex) when (ex is DirectoryNotFoundException or UnauthorizedAccessException or IOException)
+        {
+            return [];
+        }
+
+        matched.Sort(StringComparer.OrdinalIgnoreCase);
+        return matched.AsReadOnly();
+    }
+
+    public RegistryTreeSnapshot? ReadRegistrySubtree(
+        RegistryRoot root,
+        string subKeyPath,
+        string? msixPackageFamily = null)
+    {
+        ArgumentNullException.ThrowIfNull(subKeyPath);
+
+        if (root == RegistryRoot.Hkcu && !string.IsNullOrWhiteSpace(msixPackageFamily))
+        {
+            var localAppData = ResolveKnownFolder(KnownFolderToken.LocalAppData);
+            if (!string.IsNullOrWhiteSpace(localAppData))
+            {
+                var pkgRoot = Path.Combine(localAppData, "Packages", msixPackageFamily);
+                var msixTree = MsixPackageInspector.ReadMsixRegistryDat(pkgRoot, subKeyPath);
+                if (msixTree is not null)
+                {
+                    return msixTree;
+                }
+            }
+        }
+
+        return WindowsRegistryHelper.ReadSubtree(root, subKeyPath);
+    }
+
+    public byte[] ReadSqliteDatabaseBytes(string dbPath) =>
+        SqliteOnlineBackupHelper.BackupDatabaseToBytes(dbPath);
+
+    public async Task<CliExecutionResult> RunCliAsync(string executable, string args, CancellationToken ct)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(executable);
+        ArgumentNullException.ThrowIfNull(args);
+        ct.ThrowIfCancellationRequested();
+
+        var resolvedExe = ResolveExecutableOnPath(executable.Trim());
+        if (resolvedExe is null)
+        {
+            return new CliExecutionResult(
+                ExitCode: 127,
+                StdOut: string.Empty,
+                StdErr: $"Executable '{executable}' was not found.",
+                SkippedOffline: false);
+        }
+
+        var psi = CreateProcessStartInfo(resolvedExe, args);
+        using var process = new Process { StartInfo = psi };
+
+        try
+        {
+            if (!process.Start())
+            {
+                return new CliExecutionResult(1, string.Empty, $"Failed to start '{resolvedExe}'.", SkippedOffline: false);
+            }
+        }
+        catch (Win32Exception ex)
+        {
+            return new CliExecutionResult(
+                ExitCode: ex.NativeErrorCode != 0 ? ex.NativeErrorCode : 127,
+                StdOut: string.Empty,
+                StdErr: ex.Message,
+                SkippedOffline: false);
+        }
+
+        var stdoutTask = process.StandardOutput.ReadToEndAsync(ct);
+        var stderrTask = process.StandardError.ReadToEndAsync(ct);
+
+        try
+        {
+            await process.WaitForExitAsync(ct).ConfigureAwait(false);
+            var stdout = await stdoutTask.ConfigureAwait(false);
+            var stderr = await stderrTask.ConfigureAwait(false);
+            return new CliExecutionResult(process.ExitCode, stdout, stderr, SkippedOffline: false);
+        }
+        catch (OperationCanceledException)
+        {
+            TryKillProcessTree(process);
+            throw;
+        }
+    }
+
+    public IReadOnlyList<InstalledChannelInfo> DetectChannels(AdapterManifest manifest)
+    {
+        ArgumentNullException.ThrowIfNull(manifest);
+
+        var detected = new List<InstalledChannelInfo>();
+        foreach (var (channelName, definition) in manifest.Channels)
+        {
+            var probe = definition.Detect;
+            if (probe is null)
+            {
+                continue;
+            }
+
+            if (string.Equals(channelName, "msix", StringComparison.OrdinalIgnoreCase))
+            {
+                var msixMatch = TryDetectMsixChannel(manifest, definition, probe);
+                if (msixMatch is not null)
+                {
+                    detected.Add(msixMatch);
+                }
+
+                continue;
+            }
+
+            var matchedChannel = TryDetectStandardChannel(manifest, channelName, definition, probe);
+            if (matchedChannel is not null)
+            {
+                detected.Add(matchedChannel);
+            }
+        }
+
+        return detected.AsReadOnly();
+    }
+
+    private InstalledChannelInfo? TryDetectMsixChannel(
+        AdapterManifest manifest,
+        ChannelDefinition definition,
+        ChannelDetectProbe probe)
+    {
+        InstalledChannelInfo? matchedPkg = null;
+        if (!string.IsNullOrWhiteSpace(probe.PackageFamilyName))
+        {
+            matchedPkg = _discoveredMsixPackages.Value.FirstOrDefault(p =>
+                string.Equals(p.MsixPackageFamily, probe.PackageFamilyName, StringComparison.OrdinalIgnoreCase));
+        }
+
+        string? matchedPath = FindFirstExistingExpandedPath(probe.Paths);
+        if (matchedPkg is null && matchedPath is null)
+        {
+            return null;
+        }
+
+        var rootPath = ExpandOptionalPath(definition.RootOverride)
+            ?? matchedPkg?.RootPath
+            ?? matchedPath
+            ?? string.Empty;
+
+        var pfn = matchedPkg?.MsixPackageFamily ?? probe.PackageFamilyName;
+        var version = TryResolveMsixPackageVersion(pfn) ?? TryResolveInstalledVersion(manifest, probe, rootPath);
+
+        return new InstalledChannelInfo("msix", rootPath, version, pfn);
+    }
+
+    private InstalledChannelInfo? TryDetectStandardChannel(
+        AdapterManifest manifest,
+        string channelName,
+        ChannelDefinition definition,
+        ChannelDetectProbe probe)
+    {
+        var matchedPath = FindFirstExistingExpandedPath(probe.Paths);
+        var matchedReg = !string.IsNullOrWhiteSpace(probe.RegistryKey) && RegistrySubkeyExists(probe.RegistryKey);
+
+        UninstallEntry? wingetMatch = null;
+        if (matchedPath is null && !matchedReg &&
+            probe.Paths.Count == 0 &&
+            string.IsNullOrWhiteSpace(probe.RegistryKey) &&
+            !string.IsNullOrWhiteSpace(probe.WingetId))
+        {
+            wingetMatch = FindUninstallMatch(manifest.Name, probe.WingetId, expectedRoot: null);
+        }
+
+        if (matchedPath is null && !matchedReg && wingetMatch is null)
+        {
+            return null;
+        }
+
+        var rootPath = ExpandOptionalPath(definition.RootOverride)
+            ?? matchedPath
+            ?? ExpandFirstPath(probe.Paths)
+            ?? wingetMatch?.InstallLocation
+            ?? string.Empty;
+
+        var version = wingetMatch?.DisplayVersion ?? TryResolveInstalledVersion(manifest, probe, rootPath);
+        return new InstalledChannelInfo(channelName, rootPath, version);
+    }
+
+    private string? FindFirstExistingExpandedPath(IReadOnlyList<string> templates)
+    {
+        foreach (var template in templates)
+        {
+            var expanded = ExpandKnownVariables(template);
+            if (expanded is not null && (Directory.Exists(expanded) || File.Exists(expanded)))
+            {
+                return expanded;
+            }
+        }
+
+        return null;
+    }
+
+    private string? ExpandFirstPath(IReadOnlyList<string> templates)
+    {
+        foreach (var template in templates)
+        {
+            var expanded = ExpandKnownVariables(template);
+            if (expanded is not null)
+            {
+                return expanded;
+            }
+        }
+
+        return null;
+    }
+
+    private string? ExpandOptionalPath(string? template) =>
+        string.IsNullOrWhiteSpace(template) ? null : ExpandKnownVariables(template);
+
+    private string? ExpandKnownVariables(string template)
+    {
+        var result = template.Trim();
+        var pairs = new (string Token, string? Value)[]
+        {
+            ("%APPDATA%", ResolveKnownFolder(KnownFolderToken.AppData)),
+            ("{{APPDATA}}", ResolveKnownFolder(KnownFolderToken.AppData)),
+            ("%LOCALAPPDATA%", ResolveKnownFolder(KnownFolderToken.LocalAppData)),
+            ("{{LOCALAPPDATA}}", ResolveKnownFolder(KnownFolderToken.LocalAppData)),
+            ("%USERPROFILE%", ResolveKnownFolder(KnownFolderToken.UserProfile)),
+            ("{{USERPROFILE}}", ResolveKnownFolder(KnownFolderToken.UserProfile)),
+            ("%PROGRAMDATA%", ResolveKnownFolder(KnownFolderToken.ProgramData)),
+            ("{{PROGRAMDATA}}", ResolveKnownFolder(KnownFolderToken.ProgramData)),
+            ("%PROGRAMFILES(X86)%", ResolveKnownFolder(KnownFolderToken.ProgramFilesX86)),
+            ("%PROGRAMFILESX86%", ResolveKnownFolder(KnownFolderToken.ProgramFilesX86)),
+            ("{{PROGRAMFILESX86}}", ResolveKnownFolder(KnownFolderToken.ProgramFilesX86)),
+            ("%PROGRAMFILES%", ResolveKnownFolder(KnownFolderToken.ProgramFiles)),
+            ("{{PROGRAMFILES}}", ResolveKnownFolder(KnownFolderToken.ProgramFiles)),
+            ("%WINDIR%", Environment.GetFolderPath(Environment.SpecialFolder.Windows)),
+            ("%SYSTEMROOT%", Environment.GetFolderPath(Environment.SpecialFolder.Windows))
+        };
+
+        foreach (var (token, value) in pairs)
+        {
+            if (!string.IsNullOrWhiteSpace(value))
+            {
+                result = result.Replace(token, value.TrimEnd('\\', '/'), StringComparison.OrdinalIgnoreCase);
+            }
+        }
+
+        result = result.Replace('/', '\\');
+        return result.Contains('%', StringComparison.Ordinal) ? null : result;
+    }
+
+    private static bool RegistrySubkeyExists(string rawKey)
+    {
+        if (!WindowsRegistryHelper.TryParseRegistryTarget(rawKey, out var root, out var subKeyPath))
+        {
+            return false;
+        }
+
+        var hive = root == RegistryRoot.Hkcu ? RegistryHive.CurrentUser : RegistryHive.LocalMachine;
+        using var baseKey = RegistryKey.OpenBaseKey(hive, RegistryView.Default);
+        using var subKey = baseKey.OpenSubKey(subKeyPath, writable: false);
+        return subKey is not null;
+    }
+
+    private string? TryResolveInstalledVersion(AdapterManifest manifest, ChannelDetectProbe probe, string? rootPath)
+    {
+        var match = FindUninstallMatch(manifest.Name, probe.WingetId, rootPath);
+        if (!string.IsNullOrWhiteSpace(match?.DisplayVersion))
+        {
+            return match.DisplayVersion;
+        }
+
+        if (!string.IsNullOrWhiteSpace(rootPath) && File.Exists(rootPath))
+        {
+            try
+            {
+                var info = FileVersionInfo.GetVersionInfo(rootPath);
+                if (!string.IsNullOrWhiteSpace(info.ProductVersion))
+                {
+                    return info.ProductVersion;
+                }
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                return null;
+            }
+        }
+
+        return null;
+    }
+
+    private UninstallEntry? FindUninstallMatch(string appName, string? wingetId, string? expectedRoot)
+    {
+        var wingetLeaf = string.IsNullOrWhiteSpace(wingetId)
+            ? null
+            : wingetId.Split('.', StringSplitOptions.RemoveEmptyEntries).LastOrDefault();
+
+        foreach (var entry in _uninstallEntries.Value)
+        {
+            if (!string.IsNullOrWhiteSpace(wingetId) &&
+                string.Equals(entry.KeyName, wingetId, StringComparison.OrdinalIgnoreCase))
+            {
+                return entry;
+            }
+
+            if (!string.IsNullOrWhiteSpace(expectedRoot) &&
+                !string.IsNullOrWhiteSpace(entry.InstallLocation) &&
+                expectedRoot.StartsWith(entry.InstallLocation.TrimEnd('\\'), StringComparison.OrdinalIgnoreCase))
+            {
+                return entry;
+            }
+
+            if (!string.IsNullOrWhiteSpace(appName) &&
+                !string.IsNullOrWhiteSpace(entry.DisplayName) &&
+                entry.DisplayName.Contains(appName, StringComparison.OrdinalIgnoreCase))
+            {
+                return entry;
+            }
+
+            if (!string.IsNullOrWhiteSpace(wingetLeaf) &&
+                wingetLeaf.Length >= 4 &&
+                !string.IsNullOrWhiteSpace(entry.DisplayName) &&
+                entry.DisplayName.Contains(wingetLeaf, StringComparison.OrdinalIgnoreCase))
+            {
+                return entry;
+            }
+        }
+
+        return null;
+    }
+
+    private static string? TryResolveMsixPackageVersion(string? packageFamilyName)
+    {
+        if (string.IsNullOrWhiteSpace(packageFamilyName))
+        {
+            return null;
+        }
+
+        var underscore = packageFamilyName.LastIndexOf('_');
+        if (underscore <= 0)
+        {
+            return null;
+        }
+
+        var pkgNamePrefix = packageFamilyName[..underscore] + "_";
+        var pkgPublisherSuffix = "_" + packageFamilyName[(underscore + 1)..];
+
+        try
+        {
+            using var repoKey = Registry.CurrentUser.OpenSubKey(
+                @"Software\Classes\Local Settings\Software\Microsoft\Windows\CurrentVersion\AppModel\Repository\Packages",
+                writable: false);
+            if (repoKey is null)
+            {
+                return null;
+            }
+
+            foreach (var fullName in repoKey.GetSubKeyNames())
+            {
+                if (fullName.StartsWith(pkgNamePrefix, StringComparison.OrdinalIgnoreCase) &&
+                    fullName.EndsWith(pkgPublisherSuffix, StringComparison.OrdinalIgnoreCase))
+                {
+                    var rest = fullName[pkgNamePrefix.Length..^pkgPublisherSuffix.Length];
+                    var firstSegEnd = rest.IndexOf('_');
+                    if (firstSegEnd > 0)
+                    {
+                        return rest[..firstSegEnd];
+                    }
+                }
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Security.SecurityException)
+        {
+            return null;
+        }
+
+        return null;
+    }
+
+    private static IReadOnlyList<UninstallEntry> LoadUninstallEntries()
+    {
+        var entries = new List<UninstallEntry>();
+        var roots = new (RegistryHive Hive, string Path)[]
+        {
+            (RegistryHive.LocalMachine, @"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall"),
+            (RegistryHive.LocalMachine, @"SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall"),
+            (RegistryHive.CurrentUser, @"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall")
+        };
+
+        foreach (var (hive, subKeyPath) in roots)
+        {
+            try
+            {
+                using var baseKey = RegistryKey.OpenBaseKey(hive, RegistryView.Default);
+                using var uninstallKey = baseKey.OpenSubKey(subKeyPath, writable: false);
+                if (uninstallKey is null)
+                {
+                    continue;
+                }
+
+                foreach (var childName in uninstallKey.GetSubKeyNames())
+                {
+                    using var child = uninstallKey.OpenSubKey(childName, writable: false);
+                    if (child is null)
+                    {
+                        continue;
+                    }
+
+                    var displayName = child.GetValue("DisplayName") as string;
+                    var displayVersion = child.GetValue("DisplayVersion") as string;
+                    var installLocation = child.GetValue("InstallLocation") as string;
+
+                    if (!string.IsNullOrWhiteSpace(displayName) || !string.IsNullOrWhiteSpace(displayVersion))
+                    {
+                        entries.Add(new UninstallEntry(childName, displayName, displayVersion, installLocation));
+                    }
+                }
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Security.SecurityException)
+            {
+                // Ignore inaccessible registry hives/subkeys.
+            }
+        }
+
+        return entries.AsReadOnly();
+    }
+
+    private static Dictionary<KnownFolderToken, string> BuildKnownFolders(
+        string userProfile,
+        string appData,
+        string localAppData) => new()
+    {
+        [KnownFolderToken.UserProfile] = userProfile,
+        [KnownFolderToken.AppData] = appData,
+        [KnownFolderToken.LocalAppData] = localAppData,
+        [KnownFolderToken.ProgramData] = Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData),
+        [KnownFolderToken.ProgramFiles] = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),
+        [KnownFolderToken.ProgramFilesX86] = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86)
+    };
+
+    private static (string ProfilePath, string? Sid) ResolveTargetUserProfile(
+        string targetUsername,
+        string currentProfilePath)
+    {
+        try
+        {
+            using var profileList = Registry.LocalMachine.OpenSubKey(
+                @"SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList",
+                writable: false);
+            if (profileList is not null)
+            {
+                foreach (var sid in profileList.GetSubKeyNames())
+                {
+                    using var entry = profileList.OpenSubKey(sid, writable: false);
+                    var rawPath = entry?.GetValue("ProfileImagePath", null, RegistryValueOptions.DoNotExpandEnvironmentNames) as string;
+                    if (string.IsNullOrWhiteSpace(rawPath))
+                    {
+                        continue;
+                    }
+
+                    var expanded = Environment.ExpandEnvironmentVariables(rawPath).TrimEnd('\\');
+                    var leaf = Path.GetFileName(expanded);
+                    if (string.Equals(leaf, targetUsername, StringComparison.OrdinalIgnoreCase) &&
+                        Directory.Exists(expanded))
+                    {
+                        return (expanded, sid);
+                    }
+                }
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Security.SecurityException)
+        {
+            // Fall through to standard C:\Users\<username> probe.
+        }
+
+        var usersRoot = Path.GetDirectoryName(currentProfilePath.TrimEnd('\\')) ?? @"C:\Users";
+        var candidate = Path.Combine(usersRoot, targetUsername);
+        if (Directory.Exists(candidate))
+        {
+            return (candidate, null);
+        }
+
+        throw new DirectoryNotFoundException($"Target Windows user profile for '{targetUsername}' was not found.");
+    }
+
+    private static string? TryGetCurrentUserSid()
+    {
+        try
+        {
+            using var identity = WindowsIdentity.GetCurrent();
+            return identity.User?.Value;
+        }
+        catch (Exception ex) when (ex is System.Security.SecurityException or Win32Exception)
+        {
+            return null;
+        }
+    }
+
+    private static string ReadWindowsVersionString()
+    {
+        try
+        {
+            using var cv = Registry.LocalMachine.OpenSubKey(@"SOFTWARE\Microsoft\Windows NT\CurrentVersion", writable: false);
+            if (cv is not null)
+            {
+                var major = cv.GetValue("CurrentMajorVersionNumber");
+                var minor = cv.GetValue("CurrentMinorVersionNumber");
+                var build = cv.GetValue("CurrentBuildNumber") as string;
+                var ubr = cv.GetValue("UBR");
+
+                if (major is int maj && minor is int min && !string.IsNullOrWhiteSpace(build))
+                {
+                    return ubr is int rev
+                        ? $"{maj}.{min}.{build}.{rev}"
+                        : $"{maj}.{min}.{build}";
+                }
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Security.SecurityException)
+        {
+            // Fall back to OSVersion below.
+        }
+
+        return Environment.OSVersion.Version.ToString();
+    }
+
+    private static string? ReadMachineGuid()
+    {
+        try
+        {
+            using var key = Registry.LocalMachine.OpenSubKey(@"SOFTWARE\Microsoft\Cryptography", writable: false);
+            return key?.GetValue("MachineGuid") as string;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Security.SecurityException)
+        {
+            return null;
+        }
+    }
+
+    private static char? TryGetSystemDriveLetter()
+    {
+        var sysDir = Environment.SystemDirectory;
+        return !string.IsNullOrWhiteSpace(sysDir) && char.IsAsciiLetter(sysDir[0])
+            ? char.ToUpperInvariant(sysDir[0])
+            : null;
+    }
+
+    private static string SanitizeVolumeAlias(string? label, char driveLetter)
+    {
+        if (string.IsNullOrWhiteSpace(label))
+        {
+            return $"Drive_{driveLetter}";
+        }
+
+        var builder = new StringBuilder(label.Length);
+        foreach (var ch in label.Trim())
+        {
+            if (char.IsLetterOrDigit(ch) || ch is '-' or '_' or '.')
+            {
+                builder.Append(ch);
+            }
+            else if (char.IsWhiteSpace(ch))
+            {
+                builder.Append('_');
+            }
+        }
+
+        return builder.Length > 0 ? builder.ToString() : $"Drive_{driveLetter}";
+    }
+
+    private static string? ResolveExecutableOnPath(string executable)
+    {
+        var unquoted = executable.Trim().Trim('"');
+        if (Path.IsPathRooted(unquoted))
+        {
+            return File.Exists(unquoted) ? unquoted : null;
+        }
+
+        var hasExtension = Path.HasExtension(unquoted);
+        var pathExtRaw = Environment.GetEnvironmentVariable("PATHEXT") ?? ".COM;.EXE;.BAT;.CMD";
+        var extensions = hasExtension
+            ? [string.Empty]
+            : pathExtRaw.Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+
+        var pathEnv = Environment.GetEnvironmentVariable("PATH") ?? string.Empty;
+        foreach (var rawDir in pathEnv.Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        {
+            var dir = rawDir.Trim('"');
+            if (string.IsNullOrWhiteSpace(dir) || !Directory.Exists(dir))
+            {
+                continue;
+            }
+
+            foreach (var ext in extensions)
+            {
+                var candidate = Path.Combine(dir, hasExtension ? unquoted : unquoted + ext);
+                if (File.Exists(candidate))
+                {
+                    return candidate;
+                }
+            }
+        }
+
+        return null;
+    }
+
+    private static ProcessStartInfo CreateProcessStartInfo(string resolvedExecutable, string args)
+    {
+        var ext = Path.GetExtension(resolvedExecutable);
+        if (ext.Equals(".cmd", StringComparison.OrdinalIgnoreCase) ||
+            ext.Equals(".bat", StringComparison.OrdinalIgnoreCase))
+        {
+            var comSpec = Environment.GetEnvironmentVariable("ComSpec") ?? "cmd.exe";
+            var cmdArgs = string.IsNullOrWhiteSpace(args)
+                ? $"/d /s /c \"\"{resolvedExecutable}\"\""
+                : $"/d /s /c \"\"{resolvedExecutable}\" {args}\"";
+
+            return new ProcessStartInfo
+            {
+                FileName = comSpec,
+                Arguments = cmdArgs,
+                UseShellExecute = false,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                StandardOutputEncoding = Encoding.UTF8,
+                StandardErrorEncoding = Encoding.UTF8,
+                CreateNoWindow = true
+            };
+        }
+
+        return new ProcessStartInfo
+        {
+            FileName = resolvedExecutable,
+            Arguments = args,
+            UseShellExecute = false,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            StandardOutputEncoding = Encoding.UTF8,
+            StandardErrorEncoding = Encoding.UTF8,
+            CreateNoWindow = true
+        };
+    }
+
+    private static void TryKillProcessTree(Process process)
+    {
+        try
+        {
+            if (!process.HasExited)
+            {
+                process.Kill(entireProcessTree: true);
+            }
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or Win32Exception or NotSupportedException)
+        {
+            // Process exited concurrently.
+        }
+    }
+
+    private sealed record UninstallEntry(
+        string KeyName,
+        string? DisplayName,
+        string? DisplayVersion,
+        string? InstallLocation);
+}
+
+[JsonSourceGenerationOptions(WriteIndented = true, UseStringEnumConverter = true)]
+[JsonSerializable(typeof(RegistryTreeSnapshot))]
+[JsonSerializable(typeof(RegistryValueEntry))]
+[JsonSerializable(typeof(IReadOnlyList<RegistryValueEntry>))]
+[JsonSerializable(typeof(IReadOnlyDictionary<string, IReadOnlyList<RegistryValueEntry>>))]
+internal sealed partial class WindowsRegistryJsonContext : JsonSerializerContext
+{
+}
+
+[JsonSourceGenerationOptions(WriteIndented = false)]
+[JsonSerializable(typeof(string[]))]
+internal sealed partial class WindowsCompactJsonContext : JsonSerializerContext
+{
+}
+
+internal static partial class WindowsRegistryHelper
+{
+    [GeneratedRegex(
+        @"\{\{(?:VOLUME:(?<vol>[^}\r\n]+)|FOREIGN_VOLUME:(?<fvol>[^}\r\n]+))\}\}",
+        RegexOptions.CultureInvariant)]
+    private static partial Regex VolumeReferenceRegex();
+
+    internal static void CollectUnresolvedVolumeAliases(
+        string text,
+        IReadOnlyDictionary<string, string> volumeRoots,
+        List<string> unresolved)
+    {
+        foreach (Match match in VolumeReferenceRegex().Matches(text))
+        {
+            if (match.Groups["vol"].Success)
+            {
+                var alias = match.Groups["vol"].Value;
+                if (!ContainsIgnoreCase(volumeRoots, alias) &&
+                    !unresolved.Contains(alias, StringComparer.OrdinalIgnoreCase))
+                {
+                    unresolved.Add(alias);
+                }
+            }
+            else if (match.Groups["fvol"].Success)
+            {
+                var letter = match.Groups["fvol"].Value;
+                var isResolved =
+                    ContainsIgnoreCase(volumeRoots, $"FOREIGN_VOLUME:{letter}") ||
+                    ContainsIgnoreCase(volumeRoots, $"FOREIGN_{letter}") ||
+                    ContainsIgnoreCase(volumeRoots, letter);
+                if (!isResolved)
+                {
+                    var key = $"FOREIGN_{letter}";
+                    if (!unresolved.Contains(key, StringComparer.OrdinalIgnoreCase))
+                    {
+                        unresolved.Add(key);
+                    }
+                }
+            }
+        }
+    }
+
+    private static bool ContainsIgnoreCase(IReadOnlyDictionary<string, string> dict, string key)
+    {
+        if (dict.ContainsKey(key))
+        {
+            return true;
+        }
+
+        foreach (var k in dict.Keys)
+        {
+            if (string.Equals(k, key, StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    internal static string NormalizeSubKeyPath(string subKeyPath) =>
+        subKeyPath.Trim().Replace('/', '\\').Trim('\\');
+
+    internal static bool TryParseRegistryTarget(string rawKey, out RegistryRoot root, out string subKeyPath)
+    {
+        var normalized = NormalizeSubKeyPath(rawKey);
+        var slashIdx = normalized.IndexOf('\\');
+        var rootSegment = slashIdx >= 0 ? normalized[..slashIdx] : normalized;
+        subKeyPath = slashIdx >= 0 ? normalized[(slashIdx + 1)..].Trim('\\') : string.Empty;
+
+        if (rootSegment.Equals("HKCU", StringComparison.OrdinalIgnoreCase) ||
+            rootSegment.Equals("HKEY_CURRENT_USER", StringComparison.OrdinalIgnoreCase))
+        {
+            root = RegistryRoot.Hkcu;
+            return !string.IsNullOrWhiteSpace(subKeyPath);
+        }
+
+        if (rootSegment.Equals("HKLM", StringComparison.OrdinalIgnoreCase) ||
+            rootSegment.Equals("HKEY_LOCAL_MACHINE", StringComparison.OrdinalIgnoreCase))
+        {
+            root = RegistryRoot.Hklm;
+            return !string.IsNullOrWhiteSpace(subKeyPath);
+        }
+
+        root = default;
+        subKeyPath = string.Empty;
+        return false;
+    }
+
+    internal static RegistryTreeSnapshot? ReadSubtree(RegistryRoot root, string subKeyPath)
+    {
+        var normalizedSubKey = NormalizeSubKeyPath(subKeyPath);
+        if (string.IsNullOrWhiteSpace(normalizedSubKey))
+        {
+            return null;
+        }
+
+        var hive = root == RegistryRoot.Hkcu ? RegistryHive.CurrentUser : RegistryHive.LocalMachine;
+        var rootPrefix = root == RegistryRoot.Hkcu ? "HKEY_CURRENT_USER" : "HKEY_LOCAL_MACHINE";
+
+        using var baseKey = RegistryKey.OpenBaseKey(hive, RegistryView.Default);
+        using var subKey = baseKey.OpenSubKey(normalizedSubKey, writable: false);
+        if (subKey is null)
+        {
+            return null;
+        }
+
+        return ReadSubtreeFromKey(subKey, $"{rootPrefix}\\{normalizedSubKey}");
+    }
+
+    internal static RegistryTreeSnapshot ReadSubtreeFromKey(RegistryKey rootSubKey, string rootPath)
+    {
+        var keys = new SortedDictionary<string, IReadOnlyList<RegistryValueEntry>>(StringComparer.OrdinalIgnoreCase);
+        CollectSubKeyRecursive(rootSubKey, relativePath: string.Empty, keys);
+        return new RegistryTreeSnapshot(rootPath, keys);
+    }
+
+    internal static void ApplySubtree(
+        RegistryRoot root,
+        string subKeyPath,
+        RegistryTreeSnapshot tree,
+        RestoreMode mode,
+        bool skipScrubSentinel = true)
+    {
+        ArgumentNullException.ThrowIfNull(tree);
+        var normalizedSubKey = NormalizeSubKeyPath(subKeyPath);
+        if (string.IsNullOrWhiteSpace(normalizedSubKey))
+        {
+            throw new ArgumentException("Target registry subkey path must not be empty.", nameof(subKeyPath));
+        }
+
+        var hive = root == RegistryRoot.Hkcu ? RegistryHive.CurrentUser : RegistryHive.LocalMachine;
+        using var baseKey = RegistryKey.OpenBaseKey(hive, RegistryView.Default);
+
+        if (mode == RestoreMode.Replace)
+        {
+            baseKey.DeleteSubKeyTree(normalizedSubKey, throwOnMissingSubKey: false);
+        }
+
+        using var rootKey = baseKey.CreateSubKey(normalizedSubKey, writable: true)
+            ?? throw new InvalidOperationException($"Failed to create or open registry key '{normalizedSubKey}'.");
+
+        foreach (var (rawRelPath, entries) in tree.Keys)
+        {
+            var relPath = NormalizeSubKeyPath(rawRelPath);
+            if (string.IsNullOrEmpty(relPath))
+            {
+                WriteEntriesToKey(rootKey, entries, skipScrubSentinel);
+                continue;
+            }
+
+            using var childKey = rootKey.CreateSubKey(relPath, writable: true)
+                ?? throw new InvalidOperationException($"Failed to create or open registry subkey '{relPath}'.");
+            WriteEntriesToKey(childKey, entries, skipScrubSentinel);
+        }
+    }
+
+    internal static void RestoreFromSnapshot(
+        RegistryRoot root,
+        string subKeyPath,
+        RegistryTreeSnapshot? previousTree)
+    {
+        var normalizedSubKey = NormalizeSubKeyPath(subKeyPath);
+        if (string.IsNullOrWhiteSpace(normalizedSubKey))
+        {
+            throw new ArgumentException("Target registry subkey path must not be empty.", nameof(subKeyPath));
+        }
+
+        if (previousTree is null)
+        {
+            var hive = root == RegistryRoot.Hkcu ? RegistryHive.CurrentUser : RegistryHive.LocalMachine;
+            using var baseKey = RegistryKey.OpenBaseKey(hive, RegistryView.Default);
+            baseKey.DeleteSubKeyTree(normalizedSubKey, throwOnMissingSubKey: false);
+            return;
+        }
+
+        ApplySubtree(root, normalizedSubKey, previousTree, RestoreMode.Replace, skipScrubSentinel: false);
+    }
+
+    internal static byte[] SerializeSnapshotUtf8(RegistryTreeSnapshot snapshot) =>
+        JsonSerializer.SerializeToUtf8Bytes(snapshot, WindowsRegistryJsonContext.Default.RegistryTreeSnapshot);
+
+    internal static RegistryTreeSnapshot? DeserializeSnapshot(byte[] utf8Bytes) =>
+        JsonSerializer.Deserialize(utf8Bytes, WindowsRegistryJsonContext.Default.RegistryTreeSnapshot);
+
+    internal static IReadOnlyDictionary<KnownFolderToken, string> GetKnownFoldersMap(ICaptureSource source)
+    {
+        var map = new Dictionary<KnownFolderToken, string>();
+        foreach (var token in Enum.GetValues<KnownFolderToken>())
+        {
+            var resolved = source.ResolveKnownFolder(token);
+            if (!string.IsNullOrWhiteSpace(resolved))
+            {
+                map[token] = resolved;
+            }
+        }
+
+        return map;
+    }
+
+    internal static void MergeVolumes(
+        List<VolumeAliasRecord> target,
+        HashSet<string> seenKeys,
+        IReadOnlyList<VolumeAliasRecord> additions)
+    {
+        foreach (var vol in additions)
+        {
+            var key = $"{vol.Alias}\0{vol.LastDriveLetter}";
+            if (seenKeys.Add(key))
+            {
+                target.Add(vol);
+            }
+        }
+    }
+
+    internal static bool TryReadUnderCap(
+        ICaptureSource source,
+        string filePath,
+        string logicalPath,
+        bool allowLargeAssets,
+        long maxBytes,
+        out byte[] bytes,
+        out string? warning)
+    {
+        using var stream = source.OpenRead(filePath);
+        if (!allowLargeAssets && stream.CanSeek && stream.Length > maxBytes)
+        {
+            bytes = [];
+            warning = $"Skipped '{logicalPath}' ({stream.Length} bytes) because it exceeds the {maxBytes} byte cap.";
+            return false;
+        }
+
+        using var ms = stream.CanSeek
+            ? new MemoryStream(checked((int)Math.Min(stream.Length, int.MaxValue)))
+            : new MemoryStream();
+
+        var buffer = new byte[81920];
+        long total = 0;
+        int read;
+        while ((read = stream.Read(buffer, 0, buffer.Length)) > 0)
+        {
+            total += read;
+            if (!allowLargeAssets && total > maxBytes)
+            {
+                bytes = [];
+                warning = $"Skipped '{logicalPath}' because it exceeded the {maxBytes} byte cap.";
+                return false;
+            }
+
+            ms.Write(buffer, 0, read);
+        }
+
+        bytes = ms.ToArray();
+        warning = null;
+        return true;
+    }
+
+    internal static (RegistryTreeSnapshot Snapshot, bool ContainsSecrets) ScrubRegistrySecrets(
+        RegistryTreeSnapshot snapshot,
+        string logicalPath,
+        SecretScanner secretScanner,
+        List<string> checklist)
+    {
+        using var ms = new MemoryStream();
+        using (var writer = new Utf8JsonWriter(ms, new JsonWriterOptions { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping }))
+        {
+            writer.WriteStartObject();
+            foreach (var (subKey, entries) in snapshot.Keys)
+            {
+                writer.WritePropertyName(subKey);
+                writer.WriteStartObject();
+                foreach (var entry in entries)
+                {
+                    writer.WriteString(entry.Name, entry.ValueData);
+                }
+
+                writer.WriteEndObject();
+            }
+
+            writer.WriteEndObject();
+        }
+
+        var scanResult = secretScanner.ScanAndScrubStructuredText(Encoding.UTF8.GetString(ms.ToArray()), SecretScanFormat.Json);
+        if (!scanResult.WasModified)
+        {
+            return (snapshot, false);
+        }
+
+        foreach (var finding in scanResult.Findings)
+        {
+            var loc = string.IsNullOrWhiteSpace(finding.Location)
+                ? logicalPath
+                : $"{logicalPath}:{finding.Location}";
+            checklist.Add($"Re-authenticate or supply secret for '{loc}' ({finding.RuleName}).");
+        }
+
+        using var scrubbedDoc = JsonDocument.Parse(scanResult.ScrubbedText);
+        var updatedKeys = new SortedDictionary<string, IReadOnlyList<RegistryValueEntry>>(StringComparer.OrdinalIgnoreCase);
+        foreach (var (subKey, entries) in snapshot.Keys)
+        {
+            var hasSection = scrubbedDoc.RootElement.TryGetProperty(subKey, out var secEl) &&
+                             secEl.ValueKind == JsonValueKind.Object;
+
+            var updatedEntries = new List<RegistryValueEntry>(entries.Count);
+            foreach (var entry in entries)
+            {
+                var updatedVal = hasSection &&
+                                 secEl.TryGetProperty(entry.Name, out var valEl) &&
+                                 valEl.ValueKind == JsonValueKind.String
+                    ? valEl.GetString() ?? entry.ValueData
+                    : entry.ValueData;
+
+                updatedEntries.Add(entry with { ValueData = updatedVal });
+            }
+
+            updatedKeys[subKey] = updatedEntries.AsReadOnly();
+        }
+
+        return (new RegistryTreeSnapshot(snapshot.RootPath, updatedKeys), true);
+    }
+
+    internal static RegistryTreeSnapshot TokenizeSnapshotPaths(
+        RegistryTreeSnapshot snapshot,
+        PathTokenizer pathTokenizer,
+        TokenizationContext tokenization,
+        List<VolumeAliasRecord> referencedVolumes,
+        HashSet<string> seenVolumeKeys)
+    {
+        var updatedKeys = new SortedDictionary<string, IReadOnlyList<RegistryValueEntry>>(StringComparer.OrdinalIgnoreCase);
+        foreach (var (subKey, entries) in snapshot.Keys)
+        {
+            var updatedEntries = new List<RegistryValueEntry>(entries.Count);
+            foreach (var entry in entries)
+            {
+                if (string.Equals(entry.ValueData, SecretScanner.ScrubSentinel, StringComparison.Ordinal) ||
+                    entry.Kind is CoreRegistryValueKind.DWord or CoreRegistryValueKind.QWord or CoreRegistryValueKind.Binary)
+                {
+                    updatedEntries.Add(entry);
+                    continue;
+                }
+
+                var tokenized = pathTokenizer.TokenizeText(entry.ValueData, tokenization);
+                MergeVolumes(referencedVolumes, seenVolumeKeys, tokenized.ReferencedVolumes);
+
+                updatedEntries.Add(entry with { ValueData = tokenized.TokenizedContent });
+            }
+
+            updatedKeys[subKey] = updatedEntries.AsReadOnly();
+        }
+
+        return new RegistryTreeSnapshot(snapshot.RootPath, updatedKeys);
+    }
+
+    internal static RegistryTreeSnapshot DetokenizeSnapshotPaths(
+        RegistryTreeSnapshot snapshot,
+        bool rewritePaths,
+        ICaptureSource targetSource,
+        VolumeRemapper volumeRemapper,
+        IReadOnlyDictionary<string, string> volumeRoots,
+        List<string>? unresolvedVolumes = null)
+    {
+        var targetFolders = GetKnownFoldersMap(targetSource);
+        var updatedKeys = new SortedDictionary<string, IReadOnlyList<RegistryValueEntry>>(StringComparer.OrdinalIgnoreCase);
+
+        foreach (var (subKey, entries) in snapshot.Keys)
+        {
+            var kept = new List<RegistryValueEntry>(entries.Count);
+            foreach (var entry in entries)
+            {
+                if (string.Equals(entry.ValueData, SecretScanner.ScrubSentinel, StringComparison.Ordinal))
+                {
+                    continue;
+                }
+
+                var valueData = entry.ValueData;
+                if (rewritePaths &&
+                    entry.Kind is not (CoreRegistryValueKind.DWord or CoreRegistryValueKind.QWord or CoreRegistryValueKind.Binary))
+                {
+                    if (unresolvedVolumes is not null)
+                    {
+                        CollectUnresolvedVolumeAliases(valueData, volumeRoots, unresolvedVolumes);
+                    }
+
+                    valueData = volumeRemapper.DetokenizeText(
+                        valueData,
+                        targetFolders,
+                        volumeRoots,
+                        PathRepresentation.WindowsBackslash);
+                }
+
+                kept.Add(entry with { ValueData = valueData });
+            }
+
+            updatedKeys[subKey] = kept.AsReadOnly();
+        }
+
+        return new RegistryTreeSnapshot(snapshot.RootPath, updatedKeys);
+    }
+
+    private static void CollectSubKeyRecursive(
+        RegistryKey key,
+        string relativePath,
+        SortedDictionary<string, IReadOnlyList<RegistryValueEntry>> output)
+    {
+        var valueNames = key.GetValueNames()
+            .OrderBy(static n => n, StringComparer.OrdinalIgnoreCase)
+            .ThenBy(static n => n, StringComparer.Ordinal)
+            .ToArray();
+
+        var entries = new List<RegistryValueEntry>(valueNames.Length);
+        foreach (var valueName in valueNames)
+        {
+            if (TryReadValueEntry(key, valueName, out var entry))
+            {
+                entries.Add(entry);
+            }
+        }
+
+        output[relativePath] = entries.AsReadOnly();
+
+        var childNames = key.GetSubKeyNames()
+            .OrderBy(static n => n, StringComparer.OrdinalIgnoreCase)
+            .ThenBy(static n => n, StringComparer.Ordinal);
+
+        foreach (var childName in childNames)
+        {
+            using var childKey = key.OpenSubKey(childName, writable: false);
+            if (childKey is null)
+            {
+                continue;
+            }
+
+            var childRelative = string.IsNullOrEmpty(relativePath)
+                ? childName
+                : $"{relativePath}\\{childName}";
+            CollectSubKeyRecursive(childKey, childRelative, output);
+        }
+    }
+
+    private static bool TryReadValueEntry(RegistryKey key, string valueName, out RegistryValueEntry entry)
+    {
+        var nativeKind = key.GetValueKind(valueName);
+        var rawValue = key.GetValue(valueName, defaultValue: null, RegistryValueOptions.DoNotExpandEnvironmentNames);
+
+        switch (nativeKind)
+        {
+            case NativeRegistryValueKind.String:
+                entry = new RegistryValueEntry(valueName, CoreRegistryValueKind.String, rawValue as string ?? string.Empty);
+                return true;
+
+            case NativeRegistryValueKind.ExpandString:
+                entry = new RegistryValueEntry(valueName, CoreRegistryValueKind.ExpandString, rawValue as string ?? string.Empty);
+                return true;
+
+            case NativeRegistryValueKind.DWord:
+            {
+                var intVal = rawValue is int i ? i : Convert.ToInt32(rawValue, CultureInfo.InvariantCulture);
+                var uintVal = unchecked((uint)intVal);
+                entry = new RegistryValueEntry(valueName, CoreRegistryValueKind.DWord, uintVal.ToString(CultureInfo.InvariantCulture));
+                return true;
+            }
+
+            case NativeRegistryValueKind.QWord:
+            {
+                var longVal = rawValue is long l ? l : Convert.ToInt64(rawValue, CultureInfo.InvariantCulture);
+                var ulongVal = unchecked((ulong)longVal);
+                entry = new RegistryValueEntry(valueName, CoreRegistryValueKind.QWord, ulongVal.ToString(CultureInfo.InvariantCulture));
+                return true;
+            }
+
+            case NativeRegistryValueKind.MultiString:
+            {
+                var arr = rawValue as string[] ?? [];
+                var json = JsonSerializer.Serialize(arr, WindowsCompactJsonContext.Default.StringArray);
+                entry = new RegistryValueEntry(valueName, CoreRegistryValueKind.MultiString, json);
+                return true;
+            }
+
+            case NativeRegistryValueKind.Binary:
+            {
+                var bytes = rawValue as byte[] ?? [];
+                entry = new RegistryValueEntry(valueName, CoreRegistryValueKind.Binary, Convert.ToBase64String(bytes));
+                return true;
+            }
+
+            default:
+                if (rawValue is byte[] fallbackBytes)
+                {
+                    entry = new RegistryValueEntry(valueName, CoreRegistryValueKind.Binary, Convert.ToBase64String(fallbackBytes));
+                    return true;
+                }
+
+                if (rawValue is string fallbackString)
+                {
+                    entry = new RegistryValueEntry(valueName, CoreRegistryValueKind.String, fallbackString);
+                    return true;
+                }
+
+                entry = default!;
+                return false;
+        }
+    }
+
+    private static void WriteEntriesToKey(
+        RegistryKey targetKey,
+        IReadOnlyList<RegistryValueEntry> entries,
+        bool skipScrubSentinel)
+    {
+        foreach (var entry in entries)
+        {
+            if (skipScrubSentinel &&
+                string.Equals(entry.ValueData, SecretScanner.ScrubSentinel, StringComparison.Ordinal))
+            {
+                continue;
+            }
+
+            var (value, kind) = DecodeEntryForWrite(entry);
+            targetKey.SetValue(entry.Name, value, kind);
+        }
+    }
+
+    private static (object Value, NativeRegistryValueKind Kind) DecodeEntryForWrite(RegistryValueEntry entry) =>
+        entry.Kind switch
+        {
+            CoreRegistryValueKind.String => (entry.ValueData, NativeRegistryValueKind.String),
+            CoreRegistryValueKind.ExpandString => (entry.ValueData, NativeRegistryValueKind.ExpandString),
+            CoreRegistryValueKind.DWord => (
+                unchecked((int)uint.Parse(entry.ValueData, CultureInfo.InvariantCulture)),
+                NativeRegistryValueKind.DWord),
+            CoreRegistryValueKind.QWord => (
+                unchecked((long)ulong.Parse(entry.ValueData, CultureInfo.InvariantCulture)),
+                NativeRegistryValueKind.QWord),
+            CoreRegistryValueKind.MultiString => (
+                JsonSerializer.Deserialize(entry.ValueData, WindowsCompactJsonContext.Default.StringArray) ?? [],
+                NativeRegistryValueKind.MultiString),
+            CoreRegistryValueKind.Binary => (
+                Convert.FromBase64String(entry.ValueData),
+                NativeRegistryValueKind.Binary),
+            _ => throw new ArgumentOutOfRangeException(nameof(entry), entry.Kind, "Unsupported registry value kind.")
+        };
+}
