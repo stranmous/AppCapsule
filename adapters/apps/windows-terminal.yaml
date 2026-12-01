@@ -15,9 +15,7 @@ channels:
       paths: ["%LOCALAPPDATA%/Packages/Microsoft.WindowsTerminal_8wekyb3d8bbwe/LocalState"]
   scoop:
     detect:
-      paths:
-        - "%USERPROFILE%/scoop/apps/windows-terminal/current/settings"
-        - "%USERPROFILE%/scoop/persist/windows-terminal/settings"
+      paths: ["%USERPROFILE%/scoop/apps/windows-terminal/current/settings"]
     rootOverride: "%USERPROFILE%/scoop/apps/windows-terminal/current/settings"
   portable:
     detect:

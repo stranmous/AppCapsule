@@ -574,6 +574,73 @@ public sealed class PrimitivesTests : IDisposable
     }
 
     [Fact]
+    public async Task CliInventoryPrimitive_WslListVerbose_StripsHeadersDefaultMarkerAndNulls_AndNormalizesStateDrift()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var manifest = CreateManifest("system-wsl");
+        var item = new AdapterItem
+        {
+            Id = "wsl-distros",
+            Type = PrimitiveType.CliInventory,
+            Executable = "wsl",
+            Args = "--list --verbose"
+        };
+
+        var primitive = new CliInventoryPrimitive();
+
+        const string sourceOutput =
+            "\uFEFF  N\0A\0M\0E\0      S\0T\0A\0T\0E\0           V\0E\0R\0S\0I\0O\0N\0\r\n" +
+            "* Ubuntu-24.04      Running         2\r\n" +
+            "  Debian            Stopped         2\r\n";
+
+        var source = new InMemoryCaptureSource(cliHandler: (_, _) =>
+            new CliExecutionResult(0, sourceOutput, string.Empty, false));
+        var capture = await primitive.CaptureAsync(manifest, item, source, source.BuildTokenizationContext(), ct);
+
+        var payload = Assert.Single(capture.Payloads);
+        var capturedText = Encoding.UTF8.GetString(payload.ContentBytes);
+        Assert.DoesNotContain('\0', capturedText);
+        Assert.DoesNotContain('\uFEFF', capturedText);
+        Assert.DoesNotContain("NAME", capturedText, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("*", capturedText, StringComparison.Ordinal);
+        Assert.DoesNotContain("Running", capturedText, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("Stopped", capturedText, StringComparison.OrdinalIgnoreCase);
+
+        var capturedLines = capturedText.Split('\n', StringSplitOptions.RemoveEmptyEntries);
+        Assert.Equal(["Debian", "Ubuntu-24.04"], capturedLines);
+
+        // State/default-marker flip on an identical distro set produces identical normalized capture bytes (no drift).
+        const string flippedStateOutput =
+            "  NAME              STATE           VERSION\r\n" +
+            "  Ubuntu-24.04      Stopped         2\r\n" +
+            "* Debian            Running         2\r\n";
+
+        var flippedSource = new InMemoryCaptureSource(cliHandler: (_, _) =>
+            new CliExecutionResult(0, flippedStateOutput, string.Empty, false));
+        var flippedCapture = await primitive.CaptureAsync(manifest, item, flippedSource, flippedSource.BuildTokenizationContext(), ct);
+        Assert.Equal(capturedText, Encoding.UTF8.GetString(Assert.Single(flippedCapture.Payloads).ContentBytes));
+
+        // Restore against target having only Ubuntu-24.04 (Stopped, no *) treats it as installed and suggests Debian.
+        var targetWithUbuntuOnly = new InMemoryCaptureSource(cliHandler: (_, _) =>
+            new CliExecutionResult(
+                0,
+                "  NAME              STATE           VERSION\r\n  Ubuntu-24.04      Stopped         2\r\n",
+                string.Empty,
+                false));
+
+        var stage = await primitive.StageRestoreAsync(
+            manifest,
+            item,
+            capture.Payloads,
+            targetWithUbuntuOnly,
+            new Dictionary<string, string>(),
+            ct);
+
+        var recommended = Assert.Single(stage.RecommendedCommands);
+        Assert.Equal("wsl --install -d Debian", recommended);
+    }
+
+    [Fact]
     public async Task PathRewritePrimitive_RegistersVolumeAliases_AndReportsUnresolvedOrMissingTargetPaths()
     {
         var ct = TestContext.Current.CancellationToken;

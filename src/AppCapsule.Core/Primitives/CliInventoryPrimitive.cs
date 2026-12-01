@@ -64,7 +64,7 @@ public sealed class CliInventoryPrimitive : IAdapterPrimitive
             };
         }
 
-        var lines = ParseNormalizedLines(result.StdOut);
+        var lines = ParseNormalizedLines(result.StdOut, item.Executable, args);
         var rendered = string.Join('\n', lines);
         var logicalPath = $"cli://{manifest.Id}/{item.Id}";
 
@@ -132,7 +132,9 @@ public sealed class CliInventoryPrimitive : IAdapterPrimitive
         }
 
         var targetSet = targetResult.ExitCode == 0
-            ? new HashSet<string>(ParseNormalizedLines(targetResult.StdOut), StringComparer.OrdinalIgnoreCase)
+            ? new HashSet<string>(
+                ParseNormalizedLines(targetResult.StdOut, item.Executable, targetArgs),
+                StringComparer.OrdinalIgnoreCase)
             : new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
         if (targetResult.ExitCode != 0)
@@ -143,7 +145,10 @@ public sealed class CliInventoryPrimitive : IAdapterPrimitive
 
         foreach (var payload in payloads)
         {
-            var capturedLines = ParseNormalizedLines(Encoding.UTF8.GetString(payload.ContentBytes));
+            var capturedLines = ParseNormalizedLines(
+                Encoding.UTF8.GetString(payload.ContentBytes),
+                item.Executable,
+                targetArgs);
             foreach (var entry in capturedLines)
             {
                 if (targetSet.Contains(entry))
@@ -165,10 +170,19 @@ public sealed class CliInventoryPrimitive : IAdapterPrimitive
         };
     }
 
-    private static List<string> ParseNormalizedLines(string text)
+    private static List<string> ParseNormalizedLines(string text, string executable, string args)
     {
+        var cleaned = text
+            .Replace("\0", string.Empty, StringComparison.Ordinal)
+            .Replace("\uFEFF", string.Empty, StringComparison.Ordinal);
+
+        var normalized = cleaned.Replace("\r\n", "\n", StringComparison.Ordinal).Replace('\r', '\n');
+        if (IsWslListCommand(executable, args))
+        {
+            return ParseWslDistroLines(normalized);
+        }
+
         var lines = new List<string>();
-        var normalized = text.Replace("\r\n", "\n", StringComparison.Ordinal).Replace('\r', '\n');
         foreach (var rawLine in normalized.Split('\n'))
         {
             var trimmed = rawLine.Trim();
@@ -181,6 +195,94 @@ public sealed class CliInventoryPrimitive : IAdapterPrimitive
         return lines;
     }
 
+    private static List<string> ParseWslDistroLines(string normalized)
+    {
+        var distros = new List<string>();
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        foreach (var rawLine in normalized.Split('\n'))
+        {
+            var trimmed = rawLine.Trim();
+            if (trimmed.Length == 0 ||
+                trimmed.Equals("Windows Subsystem for Linux Distributions:", StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
+            if (trimmed.StartsWith('*'))
+            {
+                trimmed = trimmed[1..].TrimStart();
+                if (trimmed.Length == 0)
+                {
+                    continue;
+                }
+            }
+
+            var tokens = trimmed.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
+            if (tokens.Length == 0)
+            {
+                continue;
+            }
+
+            if (tokens.Length >= 2 &&
+                tokens[0].Equals("NAME", StringComparison.OrdinalIgnoreCase) &&
+                HasWslHeaderColumn(tokens))
+            {
+                continue;
+            }
+
+            var distroName = tokens[0];
+            if (seen.Add(distroName))
+            {
+                distros.Add(distroName);
+            }
+        }
+
+        distros.Sort(StringComparer.OrdinalIgnoreCase);
+        return distros;
+    }
+
+    private static bool HasWslHeaderColumn(string[] tokens)
+    {
+        for (var i = 1; i < tokens.Length; i++)
+        {
+            if (tokens[i].Equals("STATE", StringComparison.OrdinalIgnoreCase) ||
+                tokens[i].Equals("VERSION", StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static bool IsWslListCommand(string executable, string args)
+    {
+        if (string.IsNullOrWhiteSpace(executable))
+        {
+            return false;
+        }
+
+        var exeName = Path.GetFileNameWithoutExtension(executable.Trim().Trim('"'));
+        if (!exeName.Equals("wsl", StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        foreach (var token in args.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries))
+        {
+            if (token.Equals("-l", StringComparison.Ordinal) ||
+                token.Equals("-lv", StringComparison.Ordinal) ||
+                token.Equals("-lq", StringComparison.Ordinal) ||
+                token.Equals("--list", StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     private static string FormatInstallSuggestion(string executable, string args, string entry)
     {
         if (executable.EndsWith("code", StringComparison.OrdinalIgnoreCase) ||
@@ -190,6 +292,11 @@ public sealed class CliInventoryPrimitive : IAdapterPrimitive
             {
                 return $"code --install-extension {entry}";
             }
+        }
+
+        if (IsWslListCommand(executable, args))
+        {
+            return $"wsl --install -d {entry}";
         }
 
         return $"{executable} install {entry}";

@@ -93,23 +93,40 @@ public sealed class BuiltInAdaptersTests
             item => item.Type == PrimitiveType.FileGlob &&
                     item.Exclude.Contains("**/service.json", StringComparer.Ordinal));
 
-        // sharex excludes UploadersConfig.json
+        // sharex excludes UploadersConfig.json and does not use scoop/persist fallback in scoop detect.paths
         var sharex = manifests["sharex"];
         Assert.Contains(
             sharex.Items,
             item => item.Type == PrimitiveType.FileGlob &&
                     item.Exclude.Any(pattern => pattern.Contains("UploadersConfig.json", StringComparison.OrdinalIgnoreCase)));
+        Assert.True(sharex.Channels.TryGetValue("scoop", out var sharexScoop));
+        Assert.DoesNotContain(
+            sharexScoop.Detect!.Paths,
+            path => path.Contains("scoop/persist", StringComparison.OrdinalIgnoreCase));
 
-        // windows-terminal declares both msix and scoop channels and targets channel-relative settings.json
+        // windows-terminal declares both msix and scoop channels, targets channel-relative settings.json,
+        // and does not use scoop/persist fallback in scoop detect.paths
         var wt = manifests["windows-terminal"];
         Assert.True(wt.Channels.ContainsKey("msix"));
         Assert.True(wt.Channels.ContainsKey("scoop"));
+        Assert.DoesNotContain(
+            wt.Channels["scoop"].Detect!.Paths,
+            path => path.Contains("scoop/persist", StringComparison.OrdinalIgnoreCase));
         Assert.False(string.IsNullOrWhiteSpace(wt.Channels["msix"].Detect?.PackageFamilyName));
         Assert.Contains(
             wt.Items,
             item => item.Type == PrimitiveType.JsonSubset &&
                     string.Equals(item.Path, "settings.json", StringComparison.OrdinalIgnoreCase) &&
                     item.RewritePaths);
+
+        // git uses RestoreMode.Replace on gitconfig and xdg-git-config
+        var git = manifests["git"];
+        var gitConfigItem = Assert.Single(git.Items, item => item.Id == "gitconfig");
+        Assert.Equal(RestoreMode.Replace, gitConfigItem.EffectiveRestoreMode);
+        Assert.Equal(RestoreMode.Replace, gitConfigItem.RestoreMode);
+        var xdgGitItem = Assert.Single(git.Items, item => item.Id == "xdg-git-config");
+        Assert.Equal(RestoreMode.Replace, xdgGitItem.EffectiveRestoreMode);
+        Assert.Equal(RestoreMode.Replace, xdgGitItem.RestoreMode);
 
         // system-hosts and equalizer-apo require elevation
         var hosts = manifests["system-hosts"];

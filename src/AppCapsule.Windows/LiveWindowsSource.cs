@@ -313,6 +313,12 @@ public sealed class LiveWindowsSource : ICaptureSource
             await process.WaitForExitAsync(ct).ConfigureAwait(false);
             var stdout = await stdoutTask.ConfigureAwait(false);
             var stderr = await stderrTask.ConfigureAwait(false);
+            if (IsWslExecutable(resolvedExe))
+            {
+                stdout = CleanWslOutput(stdout);
+                stderr = CleanWslOutput(stderr);
+            }
+
             return new CliExecutionResult(process.ExitCode, stdout, stderr, SkippedOffline: false);
         }
         catch (OperationCanceledException)
@@ -1120,34 +1126,27 @@ public sealed class LiveWindowsSource : ICaptureSource
         return null;
     }
 
-    private static ProcessStartInfo CreateProcessStartInfo(string resolvedExecutable, string args)
+    internal static ProcessStartInfo CreateProcessStartInfo(string resolvedExecutable, string args)
     {
         var ext = Path.GetExtension(resolvedExecutable);
-        if (ext.Equals(".cmd", StringComparison.OrdinalIgnoreCase) ||
-            ext.Equals(".bat", StringComparison.OrdinalIgnoreCase))
-        {
-            var comSpec = Environment.GetEnvironmentVariable("ComSpec") ?? "cmd.exe";
-            var cmdArgs = string.IsNullOrWhiteSpace(args)
+        var isBatchScript =
+            ext.Equals(".cmd", StringComparison.OrdinalIgnoreCase) ||
+            ext.Equals(".bat", StringComparison.OrdinalIgnoreCase);
+
+        var fileName = isBatchScript
+            ? Environment.GetEnvironmentVariable("ComSpec") ?? "cmd.exe"
+            : resolvedExecutable;
+
+        var arguments = isBatchScript
+            ? (string.IsNullOrWhiteSpace(args)
                 ? $"/d /s /c \"\"{resolvedExecutable}\"\""
-                : $"/d /s /c \"\"{resolvedExecutable}\" {args}\"";
+                : $"/d /s /c \"\"{resolvedExecutable}\" {args}\"")
+            : args;
 
-            return new ProcessStartInfo
-            {
-                FileName = comSpec,
-                Arguments = cmdArgs,
-                UseShellExecute = false,
-                RedirectStandardOutput = true,
-                RedirectStandardError = true,
-                StandardOutputEncoding = Encoding.UTF8,
-                StandardErrorEncoding = Encoding.UTF8,
-                CreateNoWindow = true
-            };
-        }
-
-        return new ProcessStartInfo
+        var psi = new ProcessStartInfo
         {
-            FileName = resolvedExecutable,
-            Arguments = args,
+            FileName = fileName,
+            Arguments = arguments,
             UseShellExecute = false,
             RedirectStandardOutput = true,
             RedirectStandardError = true,
@@ -1155,7 +1154,22 @@ public sealed class LiveWindowsSource : ICaptureSource
             StandardErrorEncoding = Encoding.UTF8,
             CreateNoWindow = true
         };
+
+        if (IsWslExecutable(resolvedExecutable))
+        {
+            psi.Environment["WSL_UTF8"] = "1";
+        }
+
+        return psi;
     }
+
+    private static bool IsWslExecutable(string executablePath) =>
+        Path.GetFileNameWithoutExtension(executablePath.Trim().Trim('"'))
+            .Equals("wsl", StringComparison.OrdinalIgnoreCase);
+
+    private static string CleanWslOutput(string text) =>
+        text.Replace("\0", string.Empty, StringComparison.Ordinal)
+            .Replace("\uFEFF", string.Empty, StringComparison.Ordinal);
 
     private static void TryKillProcessTree(Process process)
     {

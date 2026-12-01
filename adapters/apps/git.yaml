@@ -28,13 +28,13 @@ channels:
 items:
   - id: gitconfig
     type: path-rewrite
-    restoreMode: merge
+    restoreMode: replace
     path: "%USERPROFILE%/.gitconfig"
     rewritePaths: true
 
   - id: xdg-git-config
     type: file-glob
-    restoreMode: merge
+    restoreMode: replace
     path: "%USERPROFILE%/.config/git"
     include: ["config", "ignore", "attributes", "template/**/*"]
     exclude: ["credentials"]

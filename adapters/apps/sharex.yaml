@@ -14,9 +14,7 @@ channels:
       paths: ["%USERPROFILE%/Documents/ShareX"]
   scoop:
     detect:
-      paths:
-        - "%USERPROFILE%/scoop/apps/sharex/current/ShareX"
-        - "%USERPROFILE%/scoop/persist/sharex/ShareX"
+      paths: ["%USERPROFILE%/scoop/apps/sharex/current/ShareX"]
     rootOverride: "%USERPROFILE%/scoop/apps/sharex/current/ShareX"
   portable:
     detect:

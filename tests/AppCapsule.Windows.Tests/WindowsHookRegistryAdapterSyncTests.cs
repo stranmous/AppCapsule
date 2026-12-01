@@ -56,6 +56,21 @@ public sealed class WindowsHookRegistryAdapterSyncTests
         Assert.Equal(20, loader.LoadAll(localOutputAdaptersDir).Count);
     }
 
+    [Fact]
+    public void LiveWindowsSource_CreateProcessStartInfo_SetsWslUtf8ForWslExecutables()
+    {
+        var wslExePsi = LiveWindowsSource.CreateProcessStartInfo(@"C:\Windows\System32\wsl.exe", "--list --verbose");
+        Assert.True(wslExePsi.Environment.TryGetValue("WSL_UTF8", out var wslExeValue));
+        Assert.Equal("1", wslExeValue);
+
+        var wslCmdPsi = LiveWindowsSource.CreateProcessStartInfo(@"C:\Tools\wsl.cmd", "--list --verbose");
+        Assert.True(wslCmdPsi.Environment.TryGetValue("WSL_UTF8", out var wslCmdValue));
+        Assert.Equal("1", wslCmdValue);
+
+        var otherPsi = LiveWindowsSource.CreateProcessStartInfo(@"C:\Windows\System32\whoami.exe", string.Empty);
+        Assert.False(otherPsi.Environment.ContainsKey("WSL_UTF8"));
+    }
+
     private static string FindRepoRoot()
     {
         var dir = new DirectoryInfo(AppContext.BaseDirectory);
