@@ -1,7 +1,10 @@
+using System.Runtime.InteropServices;
+using System.Security.Principal;
 using System.Text.Json;
 using AppCapsule.Core.Adapters;
 using AppCapsule.Core.Sources;
 using Microsoft.Win32;
+using Microsoft.Win32.SafeHandles;
 using CoreRegistryValueKind = AppCapsule.Core.Sources.RegistryValueKind;
 
 namespace AppCapsule.Windows.Tests;
@@ -265,5 +268,186 @@ public sealed class LiveRegistryRoundTripTests : IDisposable
         // Passing current process ID must never kill itself.
         var closed = await target.TryGracefulCloseAsync([Environment.ProcessId], TimeSpan.FromMilliseconds(50), ct);
         Assert.True(closed);
+    }
+
+    [Fact]
+    public void LiveWindowsSource_IsolatesHkcuForAlternateTargetUser_NeverFallingBackToCurrentUser()
+    {
+        string currentSid;
+        using (var identity = WindowsIdentity.GetCurrent())
+        {
+            currentSid = identity.User?.Value ?? throw new InvalidOperationException("Current SID unavailable.");
+        }
+
+        var uninstallTestKeyName = $"AppCapsule_AltIsolation_{Guid.NewGuid():N}";
+        var uninstallSubKeyPath = $@"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\{uninstallTestKeyName}";
+
+        try
+        {
+            using (var cuTestKey = Registry.CurrentUser.CreateSubKey(_testSubKeyPath, writable: true))
+            {
+                cuTestKey.SetValue("Origin", "CurrentUserHive", Microsoft.Win32.RegistryValueKind.String);
+            }
+
+            using (var cuUninstallKey = Registry.CurrentUser.CreateSubKey(uninstallSubKeyPath, writable: true))
+            {
+                cuUninstallKey.SetValue("DisplayName", uninstallTestKeyName, Microsoft.Win32.RegistryValueKind.String);
+                cuUninstallKey.SetValue("DisplayVersion", "1.0.0-cu", Microsoft.Win32.RegistryValueKind.String);
+            }
+
+            // 1. Mapped alternate user whose SID points to an accessible loaded hive under HKEY_USERS reads via HKEY_USERS\<SID>.
+            var mappedProfileDir = Path.Combine(_tempRoot, "mapped-user");
+            Directory.CreateDirectory(mappedProfileDir);
+            var mappedSource = new LiveWindowsSource("alt-mapped-user", mappedProfileDir, currentSid);
+            var mappedTree = mappedSource.ReadRegistrySubtree(RegistryRoot.Hkcu, _testSubKeyPath);
+            Assert.NotNull(mappedTree);
+            Assert.Contains(mappedTree.Keys[string.Empty], e => e.Name == "Origin" && e.ValueData == "CurrentUserHive");
+
+            // 2. Unmapped alternate user without NTUSER.DAT MUST NEVER fall back to Registry.CurrentUser.
+            var emptyProfileDir = Path.Combine(_tempRoot, "unmapped-user");
+            Directory.CreateDirectory(emptyProfileDir);
+            var unmappedSource = new LiveWindowsSource("alt-unmapped-user", emptyProfileDir, targetUserSid: null);
+            Assert.Null(unmappedSource.ReadRegistrySubtree(RegistryRoot.Hkcu, _testSubKeyPath));
+
+            var regOnlyManifest = new AdapterManifest
+            {
+                SchemaVersion = 1,
+                Id = "hkcu-isolation-reg",
+                Name = "HKCU Isolation Reg",
+                Category = AdapterCategory.Utility,
+                SupportLevel = SupportLevel.Verified,
+                Channels = new Dictionary<string, ChannelDefinition>(StringComparer.Ordinal)
+                {
+                    ["win32"] = new() { Detect = new ChannelDetectProbe { RegistryKey = $@"HKCU\{_testSubKeyPath}" } }
+                },
+                Items = [new AdapterItem { Id = "reg", Type = PrimitiveType.RegistrySubtree, RegistryKey = $@"HKCU\{_testSubKeyPath}" }]
+            };
+            Assert.Empty(unmappedSource.DetectChannels(regOnlyManifest));
+
+            var uninstallOnlyManifest = new AdapterManifest
+            {
+                SchemaVersion = 1,
+                Id = "hkcu-isolation-uninstall",
+                Name = uninstallTestKeyName,
+                Category = AdapterCategory.Utility,
+                SupportLevel = SupportLevel.Verified,
+                Channels = new Dictionary<string, ChannelDefinition>(StringComparer.Ordinal)
+                {
+                    ["win32"] = new() { Detect = new ChannelDetectProbe { WingetId = uninstallTestKeyName } }
+                },
+                Items = [new AdapterItem { Id = "reg", Type = PrimitiveType.RegistrySubtree, RegistryKey = $@"HKCU\{_testSubKeyPath}" }]
+            };
+            Assert.Empty(unmappedSource.DetectChannels(uninstallOnlyManifest));
+
+            // 3. Unloaded alternate user with NTUSER.DAT reads target user's NTUSER.DAT rather than Registry.CurrentUser.
+            var ntUserProfileDir = Path.Combine(_tempRoot, "ntuser-profile");
+            Directory.CreateDirectory(ntUserProfileDir);
+            var ntUserDatPath = Path.Combine(ntUserProfileDir, "NTUSER.DAT");
+            var altUninstallKeyName = $"AltUserOnlyPkg_{Guid.NewGuid():N}";
+
+            const uint KEY_ALL_ACCESS = 0x000F003F;
+            const uint REG_PROCESS_APPKEY = 0x00000001;
+            var hiveErr = NativeRegistryHelper.RegLoadAppKeyW(ntUserDatPath, out var writeHandle, KEY_ALL_ACCESS, REG_PROCESS_APPKEY, 0);
+            Assert.Equal(0, hiveErr);
+
+            using (writeHandle)
+            using (var hiveRoot = RegistryKey.FromHandle(writeHandle))
+            {
+                using var altKey = hiveRoot.CreateSubKey(_testSubKeyPath, writable: true);
+                Assert.NotNull(altKey);
+                altKey.SetValue("Origin", "TargetNtUserDat", Microsoft.Win32.RegistryValueKind.String);
+
+                using var altUninstall = hiveRoot.CreateSubKey($@"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\{altUninstallKeyName}", writable: true);
+                Assert.NotNull(altUninstall);
+                altUninstall.SetValue("DisplayName", altUninstallKeyName, Microsoft.Win32.RegistryValueKind.String);
+                altUninstall.SetValue("DisplayVersion", "9.9.9-alt", Microsoft.Win32.RegistryValueKind.String);
+            }
+
+            var ntUserSource = new LiveWindowsSource("alt-ntuser-user", ntUserProfileDir, "S-1-5-21-0-0-0-888888");
+            var ntUserTree = ntUserSource.ReadRegistrySubtree(RegistryRoot.Hkcu, _testSubKeyPath);
+            Assert.NotNull(ntUserTree);
+            Assert.Contains(ntUserTree.Keys[string.Empty], e => e.Name == "Origin" && e.ValueData == "TargetNtUserDat");
+
+            var detectedRegChannel = Assert.Single(ntUserSource.DetectChannels(regOnlyManifest));
+            Assert.Equal("win32", detectedRegChannel.ChannelName);
+            Assert.Empty(ntUserSource.DetectChannels(uninstallOnlyManifest));
+
+            var altUninstallManifest = new AdapterManifest
+            {
+                SchemaVersion = 1,
+                Id = "alt-ntuser-uninstall",
+                Name = altUninstallKeyName,
+                Category = AdapterCategory.Utility,
+                SupportLevel = SupportLevel.Verified,
+                Channels = new Dictionary<string, ChannelDefinition>(StringComparer.Ordinal)
+                {
+                    ["win32"] = new() { Detect = new ChannelDetectProbe { WingetId = altUninstallKeyName } }
+                },
+                Items = [new AdapterItem { Id = "reg", Type = PrimitiveType.RegistrySubtree, RegistryKey = $@"HKCU\{_testSubKeyPath}" }]
+            };
+            var detectedAltUninstall = Assert.Single(ntUserSource.DetectChannels(altUninstallManifest));
+            Assert.Equal("9.9.9-alt", detectedAltUninstall.DetectedVersion);
+        }
+        finally
+        {
+            Registry.CurrentUser.DeleteSubKeyTree(uninstallSubKeyPath, throwOnMissingSubKey: false);
+        }
+    }
+
+    [Fact]
+    public void FindUninstallMatchInEntries_EnforcesTierPriority_PathBoundaries_AndStrictWingetOnlyMode()
+    {
+        var entries = new List<LiveWindowsSource.UninstallEntry>
+        {
+            new("{11111111}", "QR Code Scanner", "0.9.0", @"C:\Program Files\App"),
+            new("{22222222}", "Visual Studio Code Insiders", "1.99.0-insiders", @"C:\Tools\App"),
+            new("Microsoft.VisualStudioCode", "Microsoft Visual Studio Code", "1.98.2", @"C:\Users\User\AppData\Local\Programs\Microsoft VS Code")
+        };
+
+        // Tier 1 exact KeyName == wingetId wins even when appearing after earlier InstallLocation/DisplayName matches.
+        var exactWinget = LiveWindowsSource.FindUninstallMatchInEntries(
+            entries,
+            appName: "Visual Studio Code",
+            wingetId: "Microsoft.VisualStudioCode",
+            expectedRoot: @"C:\Tools\App\bin");
+        Assert.NotNull(exactWinget);
+        Assert.Equal("1.98.2", exactWinget.DisplayVersion);
+
+        // Tier 2 InstallLocation requires directory separator boundary (C:\Tools\App must NOT match C:\Tools\App2\bin).
+        var boundaryOnlyEntries = new List<LiveWindowsSource.UninstallEntry>
+        {
+            new("PrefixCollision", "Other Tool", "1.0.0", @"C:\Tools\App"),
+            new("ExactChild", "Real App", "2.5.0", @"C:\Tools\App2")
+        };
+        var boundaryMatch = LiveWindowsSource.FindUninstallMatchInEntries(
+            boundaryOnlyEntries,
+            appName: "NonMatchingName",
+            wingetId: null,
+            expectedRoot: @"C:\Tools\App2\bin");
+        Assert.NotNull(boundaryMatch);
+        Assert.Equal("2.5.0", boundaryMatch.DisplayVersion);
+
+        // Strict winget-only detection (allowLooseMatch: false) rejects loose wingetLeaf substring "Code" in "QR Code Scanner".
+        var falsePositiveEntries = new List<LiveWindowsSource.UninstallEntry>
+        {
+            new("{11111111}", "QR Code Scanner", "0.9.0", @"C:\Program Files\QR")
+        };
+        Assert.Null(LiveWindowsSource.FindUninstallMatchInEntries(
+            falsePositiveEntries,
+            appName: "VS Code",
+            wingetId: "Microsoft.VisualStudioCode",
+            expectedRoot: null,
+            allowLooseMatch: false));
+    }
+
+    private static class NativeRegistryHelper
+    {
+        [DllImport("advapi32.dll", ExactSpelling = true, CharSet = CharSet.Unicode)]
+        internal static extern int RegLoadAppKeyW(
+            string lpFile,
+            out SafeRegistryHandle phkResult,
+            uint samDesired,
+            uint dwOptions,
+            uint reserved);
     }
 }

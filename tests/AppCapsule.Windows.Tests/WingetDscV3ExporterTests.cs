@@ -112,6 +112,43 @@ public sealed class WingetDscV3ExporterTests : IDisposable
     }
 
     [Fact]
+    public async Task DevPackagesInventoryHook_SurfacesWarningAndMarksPartial_WhenWingetTimesOut()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var hook = new DevPackagesInventoryHook(TimeSpan.FromMilliseconds(40));
+
+        var source = new DelayedWingetFakeSource(new Dictionary<string, CliExecutionResult>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["scoop"] = new(0, """{"apps":[{"Name":"jq","Version":"1.7.1"}]}""", string.Empty, false)
+        });
+
+        var manifest = new AdapterManifest
+        {
+            SchemaVersion = 1,
+            Id = "dev-packages-inventory",
+            Name = "Developer Packages",
+            Category = AdapterCategory.Dev,
+            SupportLevel = SupportLevel.InventoryOnly,
+            Items = [new AdapterItem { Id = "inventory", Type = Core.Adapters.PrimitiveType.CustomHook, HookId = "dev-packages-inventory" }]
+        };
+
+        var result = await hook.CaptureAsync(
+            manifest,
+            manifest.Items[0],
+            source,
+            new TokenizationContext(new Dictionary<KnownFolderToken, string>(), []),
+            ct);
+
+        Assert.False(result.SkippedOffline);
+        Assert.True(result.IsPartial);
+        Assert.Contains(result.Warnings, w => w.Contains("timed out", StringComparison.OrdinalIgnoreCase));
+
+        var devToolsPayload = Assert.Single(result.Payloads, p => p.LogicalPath == DevPackagesInventoryHook.DevToolsLogicalPath);
+        Assert.Contains("jq", Encoding.UTF8.GetString(devToolsPayload.ContentBytes), StringComparison.Ordinal);
+        Assert.Contains(result.Payloads, p => p.LogicalPath == DevPackagesInventoryHook.WingetConfigLogicalPath);
+    }
+
+    [Fact]
     public async Task SshFingerprintHook_NeverCapturesRawPrivateKeys_AndCapturesPublicKeysAndManifest()
     {
         var ct = TestContext.Current.CancellationToken;
@@ -177,6 +214,83 @@ public sealed class WingetDscV3ExporterTests : IDisposable
         Assert.Equal(3, stage.FileWrites.Count);
         Assert.Contains(stage.MissingReferencedPaths, p => p.EndsWith("id_ed25519", StringComparison.OrdinalIgnoreCase));
         Assert.NotEmpty(stage.Checklist);
+    }
+
+    [Fact]
+    public async Task SshFingerprintHook_AddsChecklistForScrubbedConfigSecrets_StripsSentinelsOnStage_AndRecordsConfigDirPrivateKeys()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var hook = new SshFingerprintHook();
+
+        var sourceProfile = Path.Combine(_tempRoot, "src-secret-user");
+        var sourceSsh = Path.Combine(sourceProfile, ".ssh");
+        var sourceConfigD = Path.Combine(sourceSsh, "config.d");
+        Directory.CreateDirectory(sourceConfigD);
+
+        const string fakeConfigPem = "-----BEGIN OPENSSH PRIVATE KEY-----\nCONFIGD-PRIVATE-KEY-NEVER-CAPTURE\n-----END OPENSSH PRIVATE KEY-----\n";
+        const string fakeConfigPub = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl configd@workstation\n";
+        await File.WriteAllTextAsync(
+            Path.Combine(sourceSsh, "config"),
+            "Host devbox\n  User alice\n  ProxyCommand gateway --token AQAAANCMnd8BFdERjHoAwE/Cl+sAAAAAA==\n",
+            ct);
+        await File.WriteAllTextAsync(Path.Combine(sourceConfigD, "01-custom.conf"), fakeConfigPem, ct);
+        await File.WriteAllTextAsync(Path.Combine(sourceConfigD, "01-custom.conf.pub"), fakeConfigPub, ct);
+
+        var source = new DiskBackedFakeSource(sourceProfile, new Dictionary<string, CliExecutionResult>());
+        var manifest = new AdapterManifest
+        {
+            SchemaVersion = 1,
+            Id = "system-ssh-safe",
+            Name = "SSH Safe",
+            Category = AdapterCategory.System,
+            SupportLevel = SupportLevel.Verified,
+            Items = [new AdapterItem { Id = "ssh", Type = PrimitiveType.CustomHook, HookId = "ssh-fingerprint" }]
+        };
+
+        var capture = await hook.CaptureAsync(
+            manifest,
+            manifest.Items[0],
+            source,
+            new TokenizationContext(new Dictionary<KnownFolderToken, string> { [KnownFolderToken.UserProfile] = sourceProfile }, []),
+            ct);
+
+        var configPayload = Assert.Single(capture.Payloads, p => p.LogicalPath == "{{USERPROFILE}}/.ssh/config");
+        Assert.True(configPayload.ContainsSecretsScrubbed);
+        Assert.Contains("[SCRUBBED_BY_APPCAPSULE]", Encoding.UTF8.GetString(configPayload.ContentBytes), StringComparison.Ordinal);
+
+        // Checklist records scrubbed config secret AND private key placed under config.d/ without a key filename.
+        Assert.Contains(capture.Checklist, c => c.Contains("{{USERPROFILE}}/.ssh/config", StringComparison.Ordinal));
+        Assert.Contains(capture.Checklist, c => c.Contains("01-custom.conf", StringComparison.Ordinal));
+
+        // 01-custom.conf under config.d/ is excluded from File payloads and recorded in ssh-fingerprints.json.
+        Assert.DoesNotContain(capture.Payloads, p =>
+            p.EntryKind == EntryKind.File &&
+            p.LogicalPath.EndsWith("/01-custom.conf", StringComparison.OrdinalIgnoreCase));
+
+        var metaPayload = Assert.Single(capture.Payloads, p => p.EntryKind == EntryKind.Metadata);
+        var metaJson = Encoding.UTF8.GetString(metaPayload.ContentBytes);
+        Assert.Contains("config.d/01-custom.conf", metaJson, StringComparison.Ordinal);
+        Assert.DoesNotContain("CONFIGD-PRIVATE-KEY-NEVER-CAPTURE", metaJson, StringComparison.Ordinal);
+
+        var targetProfile = Path.Combine(_tempRoot, "target-secret-user");
+        Directory.CreateDirectory(targetProfile);
+        var target = new DiskBackedFakeSource(targetProfile, new Dictionary<string, CliExecutionResult>());
+
+        var stage = await hook.StageRestoreAsync(
+            manifest,
+            manifest.Items[0],
+            capture.Payloads,
+            target,
+            new Dictionary<string, string>(),
+            ct);
+
+        var stagedConfig = Assert.Single(stage.FileWrites, w => w.SourceLogicalPath == "{{USERPROFILE}}/.ssh/config");
+        var stagedConfigText = Encoding.UTF8.GetString(stagedConfig.ContentBytes);
+        Assert.DoesNotContain("[SCRUBBED_BY_APPCAPSULE]", stagedConfigText, StringComparison.Ordinal);
+        Assert.Contains("Host devbox", stagedConfigText, StringComparison.Ordinal);
+        Assert.Contains("User alice", stagedConfigText, StringComparison.Ordinal);
+        Assert.Contains(stage.MissingReferencedPaths, p => p.EndsWith("01-custom.conf", StringComparison.OrdinalIgnoreCase));
+        Assert.Contains(stage.Checklist, c => c.Contains("01-custom.conf", StringComparison.Ordinal));
     }
 
     [Fact]
@@ -315,6 +429,34 @@ public sealed class WingetDscV3ExporterTests : IDisposable
             Task.FromResult(responses.TryGetValue(executable, out var r)
                 ? r
                 : new CliExecutionResult(127, string.Empty, "missing", false));
+        public IReadOnlyList<InstalledChannelInfo> DetectChannels(AdapterManifest manifest) => [];
+    }
+
+    private sealed class DelayedWingetFakeSource(IReadOnlyDictionary<string, CliExecutionResult> responses) : ICaptureSource
+    {
+        public SourceKind SourceKind => SourceKind.Live;
+        public MachineRecord GetMachineMetadata() => new() { MachineId = "m", Hostname = "h", WindowsVersion = "10.0", Username = "u" };
+        public IReadOnlyList<string> DiscoverUsers() => ["u"];
+        public string? ResolveKnownFolder(KnownFolderToken token, string? channel = null) => null;
+        public IReadOnlyList<KnownVolumeInfo> GetFixedVolumes() => [];
+        public bool FileExists(string path) => false;
+        public Stream OpenRead(string path) => throw new FileNotFoundException(path);
+        public IEnumerable<string> EnumerateFiles(string root, string includeGlob) => [];
+        public RegistryTreeSnapshot? ReadRegistrySubtree(RegistryRoot root, string subKeyPath, string? msixPackageFamily = null) => null;
+        public byte[] ReadSqliteDatabaseBytes(string dbPath) => throw new FileNotFoundException(dbPath);
+
+        public async Task<CliExecutionResult> RunCliAsync(string executable, string args, CancellationToken ct)
+        {
+            if (string.Equals(executable, "winget", StringComparison.OrdinalIgnoreCase))
+            {
+                await Task.Delay(Timeout.InfiniteTimeSpan, ct).ConfigureAwait(false);
+            }
+
+            return responses.TryGetValue(executable, out var r)
+                ? r
+                : new CliExecutionResult(127, string.Empty, "missing", false);
+        }
+
         public IReadOnlyList<InstalledChannelInfo> DetectChannels(AdapterManifest manifest) => [];
     }
 

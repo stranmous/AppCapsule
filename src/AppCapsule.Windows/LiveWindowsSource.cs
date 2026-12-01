@@ -1,6 +1,7 @@
 using System.ComponentModel;
 using System.Diagnostics;
 using System.Globalization;
+using System.Runtime.CompilerServices;
 using System.Security.Cryptography;
 using System.Security.Principal;
 using System.Text;
@@ -18,6 +19,8 @@ using Microsoft.Win32;
 using CoreRegistryValueKind = AppCapsule.Core.Sources.RegistryValueKind;
 using NativeRegistryValueKind = Microsoft.Win32.RegistryValueKind;
 
+[assembly: InternalsVisibleTo("AppCapsule.Windows.Tests")]
+
 namespace AppCapsule.Windows;
 
 /// <summary>
@@ -28,6 +31,7 @@ public sealed class LiveWindowsSource : ICaptureSource
 {
     private readonly string _effectiveUsername;
     private readonly string? _targetUserSid;
+    private readonly bool _isTargetDifferentUser;
     private readonly IReadOnlyDictionary<KnownFolderToken, string> _knownFolders;
     private readonly Lazy<IReadOnlyList<InstalledChannelInfo>> _discoveredMsixPackages;
     private readonly Lazy<IReadOnlyList<UninstallEntry>> _uninstallEntries;
@@ -44,6 +48,7 @@ public sealed class LiveWindowsSource : ICaptureSource
         {
             _effectiveUsername = currentUser;
             _targetUserSid = TryGetCurrentUserSid();
+            _isTargetDifferentUser = false;
             _knownFolders = BuildKnownFolders(currentProfile, currentAppData, currentLocalAppData);
         }
         else
@@ -52,25 +57,44 @@ public sealed class LiveWindowsSource : ICaptureSource
             var (profilePath, userSid) = ResolveTargetUserProfile(requestedUser, currentProfile);
             _effectiveUsername = requestedUser;
             _targetUserSid = userSid;
+            _isTargetDifferentUser = true;
             _knownFolders = BuildKnownFolders(
                 profilePath,
                 Path.Combine(profilePath, "AppData", "Roaming"),
                 Path.Combine(profilePath, "AppData", "Local"));
         }
 
-        _discoveredMsixPackages = new Lazy<IReadOnlyList<InstalledChannelInfo>>(() =>
-        {
-            var localAppData = ResolveKnownFolder(KnownFolderToken.LocalAppData);
-            if (string.IsNullOrWhiteSpace(localAppData))
-            {
-                return [];
-            }
-
-            return MsixPackageInspector.DiscoverPackages(Path.Combine(localAppData, "Packages"));
-        });
-
+        _discoveredMsixPackages = CreateMsixPackagesLazy();
         _uninstallEntries = new Lazy<IReadOnlyList<UninstallEntry>>(LoadUninstallEntries);
     }
+
+    internal LiveWindowsSource(string targetUsername, string profilePath, string? targetUserSid)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(targetUsername);
+        ArgumentException.ThrowIfNullOrWhiteSpace(profilePath);
+
+        _effectiveUsername = targetUsername.Trim();
+        _targetUserSid = string.IsNullOrWhiteSpace(targetUserSid) ? null : targetUserSid.Trim();
+        _isTargetDifferentUser = !string.Equals(_effectiveUsername, Environment.UserName, StringComparison.OrdinalIgnoreCase);
+        _knownFolders = BuildKnownFolders(
+            profilePath,
+            Path.Combine(profilePath, "AppData", "Roaming"),
+            Path.Combine(profilePath, "AppData", "Local"));
+
+        _discoveredMsixPackages = CreateMsixPackagesLazy();
+        _uninstallEntries = new Lazy<IReadOnlyList<UninstallEntry>>(LoadUninstallEntries);
+    }
+
+    private Lazy<IReadOnlyList<InstalledChannelInfo>> CreateMsixPackagesLazy() => new(() =>
+    {
+        var localAppData = ResolveKnownFolder(KnownFolderToken.LocalAppData);
+        if (string.IsNullOrWhiteSpace(localAppData))
+        {
+            return [];
+        }
+
+        return MsixPackageInspector.DiscoverPackages(Path.Combine(localAppData, "Packages"));
+    });
 
     public SourceKind SourceKind => SourceKind.Live;
 
@@ -226,7 +250,21 @@ public sealed class LiveWindowsSource : ICaptureSource
             }
         }
 
-        return WindowsRegistryHelper.ReadSubtree(root, subKeyPath);
+        if (root == RegistryRoot.Hklm)
+        {
+            return WindowsRegistryHelper.ReadSubtree(RegistryRoot.Hklm, subKeyPath);
+        }
+
+        var normalizedSubKey = WindowsRegistryHelper.NormalizeSubKeyPath(subKeyPath);
+        if (string.IsNullOrWhiteSpace(normalizedSubKey))
+        {
+            return null;
+        }
+
+        return ReadFromTargetHkcuSubKey<RegistryTreeSnapshot?>(
+            normalizedSubKey,
+            key => WindowsRegistryHelper.ReadSubtreeFromKey(key, $"HKEY_CURRENT_USER\\{normalizedSubKey}"),
+            fallback: null);
     }
 
     public byte[] ReadSqliteDatabaseBytes(string dbPath) =>
@@ -362,7 +400,7 @@ public sealed class LiveWindowsSource : ICaptureSource
             string.IsNullOrWhiteSpace(probe.RegistryKey) &&
             !string.IsNullOrWhiteSpace(probe.WingetId))
         {
-            wingetMatch = FindUninstallMatch(manifest.Name, probe.WingetId, expectedRoot: null);
+            wingetMatch = FindUninstallMatch(manifest.Name, probe.WingetId, expectedRoot: null, allowLooseMatch: false);
         }
 
         if (matchedPath is null && !matchedReg && wingetMatch is null)
@@ -445,22 +483,33 @@ public sealed class LiveWindowsSource : ICaptureSource
         return result.Contains('%', StringComparison.Ordinal) ? null : result;
     }
 
-    private static bool RegistrySubkeyExists(string rawKey)
+    private bool RegistrySubkeyExists(string rawKey)
     {
         if (!WindowsRegistryHelper.TryParseRegistryTarget(rawKey, out var root, out var subKeyPath))
         {
             return false;
         }
 
-        var hive = root == RegistryRoot.Hkcu ? RegistryHive.CurrentUser : RegistryHive.LocalMachine;
-        using var baseKey = RegistryKey.OpenBaseKey(hive, RegistryView.Default);
-        using var subKey = baseKey.OpenSubKey(subKeyPath, writable: false);
-        return subKey is not null;
+        if (root == RegistryRoot.Hklm)
+        {
+            try
+            {
+                using var baseKey = RegistryKey.OpenBaseKey(RegistryHive.LocalMachine, RegistryView.Default);
+                using var subKey = baseKey.OpenSubKey(subKeyPath, writable: false);
+                return subKey is not null;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Security.SecurityException)
+            {
+                return false;
+            }
+        }
+
+        return ReadFromTargetHkcuSubKey(subKeyPath, static _ => true, fallback: false);
     }
 
     private string? TryResolveInstalledVersion(AdapterManifest manifest, ChannelDetectProbe probe, string? rootPath)
     {
-        var match = FindUninstallMatch(manifest.Name, probe.WingetId, rootPath);
+        var match = FindUninstallMatch(manifest.Name, probe.WingetId, rootPath, allowLooseMatch: true);
         if (!string.IsNullOrWhiteSpace(match?.DisplayVersion))
         {
             return match.DisplayVersion;
@@ -485,47 +534,183 @@ public sealed class LiveWindowsSource : ICaptureSource
         return null;
     }
 
-    private UninstallEntry? FindUninstallMatch(string appName, string? wingetId, string? expectedRoot)
+    internal UninstallEntry? FindUninstallMatch(
+        string appName,
+        string? wingetId,
+        string? expectedRoot,
+        bool allowLooseMatch = true) =>
+        FindUninstallMatchInEntries(_uninstallEntries.Value, appName, wingetId, expectedRoot, allowLooseMatch);
+
+    internal static UninstallEntry? FindUninstallMatchInEntries(
+        IReadOnlyList<UninstallEntry> entries,
+        string appName,
+        string? wingetId,
+        string? expectedRoot,
+        bool allowLooseMatch = true)
     {
+        // Tier 1: Exact Uninstall key name matching winget ID.
+        if (!string.IsNullOrWhiteSpace(wingetId))
+        {
+            var trimmedWingetId = wingetId.Trim();
+            foreach (var entry in entries)
+            {
+                if (string.Equals(entry.KeyName, trimmedWingetId, StringComparison.OrdinalIgnoreCase))
+                {
+                    return entry;
+                }
+            }
+        }
+
+        // Tier 2: Path-boundary-safe InstallLocation prefix match.
+        if (!string.IsNullOrWhiteSpace(expectedRoot))
+        {
+            var normalizedExpected = NormalizeDirectoryForPrefixMatch(expectedRoot);
+            if (!string.IsNullOrEmpty(normalizedExpected))
+            {
+                foreach (var entry in entries)
+                {
+                    if (string.IsNullOrWhiteSpace(entry.InstallLocation))
+                    {
+                        continue;
+                    }
+
+                    var normalizedInstall = NormalizeDirectoryForPrefixMatch(entry.InstallLocation);
+                    if (string.IsNullOrEmpty(normalizedInstall) ||
+                        (normalizedInstall.Length == 2 && normalizedInstall[1] == ':'))
+                    {
+                        continue;
+                    }
+
+                    if (string.Equals(normalizedExpected, normalizedInstall, StringComparison.OrdinalIgnoreCase) ||
+                        (normalizedExpected.Length > normalizedInstall.Length &&
+                         normalizedExpected.StartsWith(normalizedInstall, StringComparison.OrdinalIgnoreCase) &&
+                         normalizedExpected[normalizedInstall.Length] == '\\'))
+                    {
+                        return entry;
+                    }
+                }
+            }
+        }
+
+        // Tier 3: Exact DisplayName match against manifest Name (or explicit WingetId).
+        var trimmedAppName = appName?.Trim();
+        if (!string.IsNullOrWhiteSpace(trimmedAppName))
+        {
+            foreach (var entry in entries)
+            {
+                if (!string.IsNullOrWhiteSpace(entry.DisplayName) &&
+                    string.Equals(entry.DisplayName.Trim(), trimmedAppName, StringComparison.OrdinalIgnoreCase))
+                {
+                    return entry;
+                }
+            }
+        }
+
+        if (!string.IsNullOrWhiteSpace(wingetId))
+        {
+            var trimmedWingetId = wingetId.Trim();
+            foreach (var entry in entries)
+            {
+                if (!string.IsNullOrWhiteSpace(entry.DisplayName) &&
+                    string.Equals(entry.DisplayName.Trim(), trimmedWingetId, StringComparison.OrdinalIgnoreCase))
+                {
+                    return entry;
+                }
+            }
+        }
+
+        if (!allowLooseMatch)
+        {
+            return null;
+        }
+
+        // Tier 4: Word-bounded DisplayName match on manifest Name (after path/registry already matched).
+        if (!string.IsNullOrWhiteSpace(trimmedAppName) && trimmedAppName.Length >= 3)
+        {
+            foreach (var entry in entries)
+            {
+                if (!string.IsNullOrWhiteSpace(entry.DisplayName) &&
+                    ContainsBoundedTerm(entry.DisplayName, trimmedAppName))
+                {
+                    return entry;
+                }
+            }
+        }
+
+        // Tier 5: Word-bounded DisplayName match on trailing winget ID segment (never used as sole install proof).
         var wingetLeaf = string.IsNullOrWhiteSpace(wingetId)
             ? null
             : wingetId.Split('.', StringSplitOptions.RemoveEmptyEntries).LastOrDefault();
-
-        foreach (var entry in _uninstallEntries.Value)
+        if (!string.IsNullOrWhiteSpace(wingetLeaf) && wingetLeaf.Length >= 4)
         {
-            if (!string.IsNullOrWhiteSpace(wingetId) &&
-                string.Equals(entry.KeyName, wingetId, StringComparison.OrdinalIgnoreCase))
+            foreach (var entry in entries)
             {
-                return entry;
-            }
-
-            if (!string.IsNullOrWhiteSpace(expectedRoot) &&
-                !string.IsNullOrWhiteSpace(entry.InstallLocation) &&
-                expectedRoot.StartsWith(entry.InstallLocation.TrimEnd('\\'), StringComparison.OrdinalIgnoreCase))
-            {
-                return entry;
-            }
-
-            if (!string.IsNullOrWhiteSpace(appName) &&
-                !string.IsNullOrWhiteSpace(entry.DisplayName) &&
-                entry.DisplayName.Contains(appName, StringComparison.OrdinalIgnoreCase))
-            {
-                return entry;
-            }
-
-            if (!string.IsNullOrWhiteSpace(wingetLeaf) &&
-                wingetLeaf.Length >= 4 &&
-                !string.IsNullOrWhiteSpace(entry.DisplayName) &&
-                entry.DisplayName.Contains(wingetLeaf, StringComparison.OrdinalIgnoreCase))
-            {
-                return entry;
+                if (!string.IsNullOrWhiteSpace(entry.DisplayName) &&
+                    ContainsBoundedTerm(entry.DisplayName, wingetLeaf))
+                {
+                    return entry;
+                }
             }
         }
 
         return null;
     }
 
-    private static string? TryResolveMsixPackageVersion(string? packageFamilyName)
+    private static string NormalizeDirectoryForPrefixMatch(string rawPath)
+    {
+        var unquoted = rawPath.Trim().Trim('"').Replace('/', '\\').TrimEnd('\\');
+        if (string.IsNullOrWhiteSpace(unquoted))
+        {
+            return string.Empty;
+        }
+
+        try
+        {
+            if (Path.IsPathRooted(unquoted))
+            {
+                return Path.GetFullPath(unquoted).TrimEnd('\\');
+            }
+        }
+        catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException)
+        {
+            // Fall back to string normalization below.
+        }
+
+        return unquoted;
+    }
+
+    private static bool ContainsBoundedTerm(string text, string term)
+    {
+        var trimmedTerm = term.Trim();
+        if (trimmedTerm.Length == 0)
+        {
+            return false;
+        }
+
+        var startIndex = 0;
+        while (startIndex <= text.Length - trimmedTerm.Length)
+        {
+            var idx = text.IndexOf(trimmedTerm, startIndex, StringComparison.OrdinalIgnoreCase);
+            if (idx < 0)
+            {
+                return false;
+            }
+
+            var leftOk = idx == 0 || !char.IsLetterOrDigit(text[idx - 1]);
+            var endIdx = idx + trimmedTerm.Length;
+            var rightOk = endIdx == text.Length || !char.IsLetterOrDigit(text[endIdx]);
+            if (leftOk && rightOk)
+            {
+                return true;
+            }
+
+            startIndex = idx + 1;
+        }
+
+        return false;
+    }
+
+    private string? TryResolveMsixPackageVersion(string? packageFamilyName)
     {
         if (string.IsNullOrWhiteSpace(packageFamilyName))
         {
@@ -541,84 +726,219 @@ public sealed class LiveWindowsSource : ICaptureSource
         var pkgNamePrefix = packageFamilyName[..underscore] + "_";
         var pkgPublisherSuffix = "_" + packageFamilyName[(underscore + 1)..];
 
+        const string classesRepoSubKey = @"Local Settings\Software\Microsoft\Windows\CurrentVersion\AppModel\Repository\Packages";
+        const string hkcuRepoSubKey = @"Software\Classes\" + classesRepoSubKey;
+
         try
         {
-            using var repoKey = Registry.CurrentUser.OpenSubKey(
-                @"Software\Classes\Local Settings\Software\Microsoft\Windows\CurrentVersion\AppModel\Repository\Packages",
-                writable: false);
-            if (repoKey is null)
+            if (!_isTargetDifferentUser)
             {
-                return null;
+                using var repoKey = Registry.CurrentUser.OpenSubKey(hkcuRepoSubKey, writable: false);
+                return FindMatchingMsixPackageVersion(repoKey, pkgNamePrefix, pkgPublisherSuffix);
             }
 
-            foreach (var fullName in repoKey.GetSubKeyNames())
+            if (!string.IsNullOrWhiteSpace(_targetUserSid))
             {
-                if (fullName.StartsWith(pkgNamePrefix, StringComparison.OrdinalIgnoreCase) &&
-                    fullName.EndsWith(pkgPublisherSuffix, StringComparison.OrdinalIgnoreCase))
+                using var classesRoot = TryOpenLoadedUserRoot($"{_targetUserSid}_Classes");
+                if (classesRoot is not null)
                 {
-                    var rest = fullName[pkgNamePrefix.Length..^pkgPublisherSuffix.Length];
-                    var firstSegEnd = rest.IndexOf('_');
-                    if (firstSegEnd > 0)
+                    using var repoKey = classesRoot.OpenSubKey(classesRepoSubKey, writable: false);
+                    var version = FindMatchingMsixPackageVersion(repoKey, pkgNamePrefix, pkgPublisherSuffix);
+                    if (version is not null)
                     {
-                        return rest[..firstSegEnd];
+                        return version;
                     }
                 }
+
+                using var loadedUserRoot = TryOpenLoadedUserRoot(_targetUserSid);
+                if (loadedUserRoot is not null)
+                {
+                    using var repoKey = loadedUserRoot.OpenSubKey(hkcuRepoSubKey, writable: false);
+                    return FindMatchingMsixPackageVersion(repoKey, pkgNamePrefix, pkgPublisherSuffix);
+                }
             }
+
+            var localAppData = ResolveKnownFolder(KnownFolderToken.LocalAppData);
+            if (!string.IsNullOrWhiteSpace(localAppData))
+            {
+                var usrClassDat = Path.Combine(localAppData, "Microsoft", "Windows", "UsrClass.dat");
+                var usrVersion = MsixPackageInspector.WithLoadedAppHiveSubKey<string?>(
+                    usrClassDat,
+                    classesRepoSubKey,
+                    key => FindMatchingMsixPackageVersion(key, pkgNamePrefix, pkgPublisherSuffix),
+                    fallback: null);
+                if (usrVersion is not null)
+                {
+                    return usrVersion;
+                }
+            }
+
+            var ntUserDat = GetTargetNtUserDatPath();
+            if (ntUserDat is not null)
+            {
+                return MsixPackageInspector.WithLoadedAppHiveSubKey<string?>(
+                    ntUserDat,
+                    hkcuRepoSubKey,
+                    key => FindMatchingMsixPackageVersion(key, pkgNamePrefix, pkgPublisherSuffix),
+                    fallback: null);
+            }
+
+            return null;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Security.SecurityException)
         {
             return null;
         }
+    }
+
+    private static string? FindMatchingMsixPackageVersion(
+        RegistryKey? repoKey,
+        string pkgNamePrefix,
+        string pkgPublisherSuffix)
+    {
+        if (repoKey is null)
+        {
+            return null;
+        }
+
+        foreach (var fullName in repoKey.GetSubKeyNames())
+        {
+            if (fullName.StartsWith(pkgNamePrefix, StringComparison.OrdinalIgnoreCase) &&
+                fullName.EndsWith(pkgPublisherSuffix, StringComparison.OrdinalIgnoreCase))
+            {
+                var rest = fullName[pkgNamePrefix.Length..^pkgPublisherSuffix.Length];
+                var firstSegEnd = rest.IndexOf('_');
+                if (firstSegEnd > 0)
+                {
+                    return rest[..firstSegEnd];
+                }
+            }
+        }
 
         return null;
     }
 
-    private static IReadOnlyList<UninstallEntry> LoadUninstallEntries()
+    private IReadOnlyList<UninstallEntry> LoadUninstallEntries()
     {
-        var entries = new List<UninstallEntry>();
-        var roots = new (RegistryHive Hive, string Path)[]
-        {
-            (RegistryHive.LocalMachine, @"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall"),
-            (RegistryHive.LocalMachine, @"SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall"),
-            (RegistryHive.CurrentUser, @"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall")
-        };
+        const string uninstallPath = @"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall";
+        const string wowUninstallPath = @"SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall";
 
-        foreach (var (hive, subKeyPath) in roots)
+        var entries = new List<UninstallEntry>();
+        var machineRoots = new[] { uninstallPath, wowUninstallPath };
+
+        foreach (var subKeyPath in machineRoots)
         {
             try
             {
-                using var baseKey = RegistryKey.OpenBaseKey(hive, RegistryView.Default);
+                using var baseKey = RegistryKey.OpenBaseKey(RegistryHive.LocalMachine, RegistryView.Default);
                 using var uninstallKey = baseKey.OpenSubKey(subKeyPath, writable: false);
-                if (uninstallKey is null)
+                if (uninstallKey is not null)
                 {
-                    continue;
-                }
-
-                foreach (var childName in uninstallKey.GetSubKeyNames())
-                {
-                    using var child = uninstallKey.OpenSubKey(childName, writable: false);
-                    if (child is null)
-                    {
-                        continue;
-                    }
-
-                    var displayName = child.GetValue("DisplayName") as string;
-                    var displayVersion = child.GetValue("DisplayVersion") as string;
-                    var installLocation = child.GetValue("InstallLocation") as string;
-
-                    if (!string.IsNullOrWhiteSpace(displayName) || !string.IsNullOrWhiteSpace(displayVersion))
-                    {
-                        entries.Add(new UninstallEntry(childName, displayName, displayVersion, installLocation));
-                    }
+                    ReadUninstallEntriesFromKey(uninstallKey, entries);
                 }
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Security.SecurityException)
             {
-                // Ignore inaccessible registry hives/subkeys.
+                // Ignore inaccessible HKLM uninstall subkeys.
             }
         }
 
+        // Per-user uninstall hive strictly follows the target user (never HKCU when targeting another user).
+        ReadFromTargetHkcuSubKey(
+            uninstallPath,
+            key =>
+            {
+                ReadUninstallEntriesFromKey(key, entries);
+                return true;
+            },
+            fallback: false);
+
         return entries.AsReadOnly();
+    }
+
+    private static void ReadUninstallEntriesFromKey(RegistryKey uninstallKey, List<UninstallEntry> entries)
+    {
+        foreach (var childName in uninstallKey.GetSubKeyNames())
+        {
+            using var child = uninstallKey.OpenSubKey(childName, writable: false);
+            if (child is null)
+            {
+                continue;
+            }
+
+            var displayName = child.GetValue("DisplayName") as string;
+            var displayVersion = child.GetValue("DisplayVersion") as string;
+            var installLocation = child.GetValue("InstallLocation") as string;
+
+            if (!string.IsNullOrWhiteSpace(displayName) || !string.IsNullOrWhiteSpace(displayVersion))
+            {
+                entries.Add(new UninstallEntry(childName, displayName, displayVersion, installLocation));
+            }
+        }
+    }
+
+    private T ReadFromTargetHkcuSubKey<T>(string subKeyPath, Func<RegistryKey, T> reader, T fallback)
+    {
+        var normalizedSubKey = WindowsRegistryHelper.NormalizeSubKeyPath(subKeyPath);
+        if (string.IsNullOrWhiteSpace(normalizedSubKey))
+        {
+            return fallback;
+        }
+
+        try
+        {
+            if (!_isTargetDifferentUser)
+            {
+                using var baseKey = RegistryKey.OpenBaseKey(RegistryHive.CurrentUser, RegistryView.Default);
+                using var subKey = baseKey.OpenSubKey(normalizedSubKey, writable: false);
+                return subKey is null ? fallback : reader(subKey);
+            }
+
+            using var loadedUserRoot = TryOpenLoadedUserRoot(_targetUserSid);
+            if (loadedUserRoot is not null)
+            {
+                using var subKey = loadedUserRoot.OpenSubKey(normalizedSubKey, writable: false);
+                return subKey is null ? fallback : reader(subKey);
+            }
+
+            var ntUserDatPath = GetTargetNtUserDatPath();
+            if (ntUserDatPath is null)
+            {
+                return fallback;
+            }
+
+            return MsixPackageInspector.WithLoadedAppHiveSubKey(ntUserDatPath, normalizedSubKey, reader, fallback);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Security.SecurityException)
+        {
+            return fallback;
+        }
+    }
+
+    private static RegistryKey? TryOpenLoadedUserRoot(string? sid)
+    {
+        if (string.IsNullOrWhiteSpace(sid))
+        {
+            return null;
+        }
+
+        try
+        {
+            using var usersBase = RegistryKey.OpenBaseKey(RegistryHive.Users, RegistryView.Default);
+            return usersBase.OpenSubKey(sid, writable: false);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Security.SecurityException)
+        {
+            return null;
+        }
+    }
+
+    private string? GetTargetNtUserDatPath()
+    {
+        var profilePath = ResolveKnownFolder(KnownFolderToken.UserProfile);
+        return string.IsNullOrWhiteSpace(profilePath)
+            ? null
+            : Path.Combine(profilePath, "NTUSER.DAT");
     }
 
     private static Dictionary<KnownFolderToken, string> BuildKnownFolders(
@@ -852,7 +1172,7 @@ public sealed class LiveWindowsSource : ICaptureSource
         }
     }
 
-    private sealed record UninstallEntry(
+    internal sealed record UninstallEntry(
         string KeyName,
         string? DisplayName,
         string? DisplayVersion,

@@ -96,10 +96,11 @@ public sealed class SshFingerprintHook : ICustomAdapterHook
                 }
 
                 var pubText = Encoding.UTF8.GetString(rawBytes);
-                var scan = _secretScanner.ScanBytes(rawBytes, logicalPath);
+                var scan = ScanSshBytes(rawBytes, logicalPath);
                 if (scan.ContainsRawPrivateKey)
                 {
                     warnings.Add($"Skipped '{logicalPath}' because it contained private key material.");
+                    nonPublicFiles.Add((fullPath, rel, logicalPath));
                     continue;
                 }
 
@@ -136,16 +137,32 @@ public sealed class SshFingerprintHook : ICustomAdapterHook
                     continue;
                 }
 
-                var scan = _secretScanner.ScanBytes(rawBytes, logicalPath);
+                var scan = ScanSshBytes(rawBytes, logicalPath);
                 if (scan.ContainsRawPrivateKey)
                 {
                     warnings.Add($"Excluded private key material detected in '{logicalPath}'.");
+                    nonPublicFiles.Add((fullPath, rel, logicalPath));
                     continue;
                 }
 
                 byte[] outputBytes;
                 if (scan.WasModified)
                 {
+                    foreach (var finding in scan.Findings)
+                    {
+                        var loc = string.IsNullOrWhiteSpace(finding.Location)
+                            ? logicalPath
+                            : finding.Location.StartsWith(logicalPath, StringComparison.Ordinal)
+                                ? finding.Location
+                                : $"{logicalPath}:{finding.Location}";
+                        checklist.Add($"Re-authenticate or supply secret for '{loc}' ({finding.RuleName}).");
+                    }
+
+                    if (scan.Findings.Count == 0)
+                    {
+                        checklist.Add($"Re-authenticate or supply secret for '{logicalPath}'.");
+                    }
+
                     var text = scan.ScrubbedText;
                     if (item.RewritePaths)
                     {
@@ -198,7 +215,7 @@ public sealed class SshFingerprintHook : ICustomAdapterHook
                 continue;
             }
 
-            var scan = _secretScanner.ScanBytes(rawBytes, logicalPath);
+            var scan = ScanSshBytes(rawBytes, logicalPath);
             var isPrivateKey = scan.ContainsRawPrivateKey ||
                                pubFingerprintsByBaseName.ContainsKey(rel) ||
                                LooksLikePrivateKeyFilename(Path.GetFileName(fullPath));
@@ -311,16 +328,26 @@ public sealed class SshFingerprintHook : ICustomAdapterHook
             }
 
             var contentBytes = payload.ContentBytes;
-            if (item.RewritePaths)
+            var containsScrubSentinel = payload.ContainsSecretsScrubbed || ContainsScrubSentinel(contentBytes);
+            if (item.RewritePaths || containsScrubSentinel)
             {
                 var text = Encoding.UTF8.GetString(contentBytes);
-                WindowsRegistryHelper.CollectUnresolvedVolumeAliases(text, volumeRoots, unresolvedVolumes);
-                var detokenized = _volumeRemapper.DetokenizeText(
-                    text,
-                    targetFolders,
-                    volumeRoots,
-                    PathRepresentation.AutoDetect);
-                contentBytes = Encoding.UTF8.GetBytes(detokenized);
+                if (item.RewritePaths)
+                {
+                    WindowsRegistryHelper.CollectUnresolvedVolumeAliases(text, volumeRoots, unresolvedVolumes);
+                    text = _volumeRemapper.DetokenizeText(
+                        text,
+                        targetFolders,
+                        volumeRoots,
+                        PathRepresentation.AutoDetect);
+                }
+
+                if (text.Contains(SecretScanner.ScrubSentinel, StringComparison.Ordinal))
+                {
+                    text = StripScrubbedLines(text);
+                }
+
+                contentBytes = Encoding.UTF8.GetBytes(text);
             }
 
             fileWrites.Add(new StagedFileWrite(
@@ -338,6 +365,48 @@ public sealed class SshFingerprintHook : ICustomAdapterHook
             Checklist = checklist.AsReadOnly(),
             Warnings = warnings.AsReadOnly()
         });
+    }
+
+    private SecretScanResult ScanSshBytes(byte[] rawBytes, string logicalPath)
+    {
+        var scan = _secretScanner.ScanBytes(rawBytes, logicalPath);
+        if (scan.ContainsRawPrivateKey)
+        {
+            return scan;
+        }
+
+        // OpenSSH config.d files (e.g., *.conf) are not INI files; always verify PEM/plaintext secret rules too.
+        if (logicalPath.EndsWith(".conf", StringComparison.OrdinalIgnoreCase) ||
+            logicalPath.EndsWith(".cfg", StringComparison.OrdinalIgnoreCase) ||
+            logicalPath.EndsWith(".ini", StringComparison.OrdinalIgnoreCase))
+        {
+            var text = Encoding.UTF8.GetString(rawBytes);
+            var plainScan = _secretScanner.ScanAndScrubStructuredText(text, SecretScanFormat.PlainText);
+            if (plainScan.ContainsRawPrivateKey || (plainScan.WasModified && !scan.WasModified))
+            {
+                return plainScan;
+            }
+        }
+
+        return scan;
+    }
+
+    private static bool ContainsScrubSentinel(byte[] bytes) =>
+        bytes.AsSpan().IndexOf("[SCRUBBED_BY_APPCAPSULE]"u8) >= 0;
+
+    private static string StripScrubbedLines(string text)
+    {
+        var newline = text.Contains("\r\n", StringComparison.Ordinal) ? "\r\n" : "\n";
+        var normalized = text.Replace("\r\n", "\n", StringComparison.Ordinal).Replace('\r', '\n');
+        var lines = normalized.Split('\n').ToList();
+        if (lines.Count > 0 && lines[^1].Length == 0 && normalized.EndsWith('\n'))
+        {
+            lines.RemoveAt(lines.Count - 1);
+        }
+
+        var kept = lines.Where(static line => !line.Contains(SecretScanner.ScrubSentinel, StringComparison.Ordinal)).ToList();
+        var joined = string.Join(newline, kept);
+        return text.EndsWith('\n') && kept.Count > 0 ? joined + newline : joined;
     }
 
     internal static string ComputePublicKeySha256Fingerprint(string pubText, byte[] rawBytes)

@@ -155,6 +155,39 @@ public sealed class MsixPackageInspectorTests : IDisposable
         Assert.Empty(remainingTempFiles);
     }
 
+    [Fact]
+    public void ReadMsixRegistryDat_ResolvesNestedRegistryUserSidSubtree_InGenuineAppHive()
+    {
+        var pkgRoot = Path.Combine(_tempRoot, "NestedHeliumPkg");
+        var heliumDir = Path.Combine(pkgRoot, "SystemAppData", "Helium");
+        Directory.CreateDirectory(heliumDir);
+        var datPath = Path.Combine(heliumDir, "User.dat");
+
+        const uint KEY_ALL_ACCESS = 0x000F003F;
+        const uint REG_PROCESS_APPKEY = 0x00000001;
+        var createErr = NativeHiveHelper.RegLoadAppKeyW(datPath, out var writeHandle, KEY_ALL_ACCESS, REG_PROCESS_APPKEY, 0);
+        Assert.Equal(0, createErr);
+
+        using (writeHandle)
+        using (var hiveRoot = RegistryKey.FromHandle(writeHandle))
+        using (var nestedAppKey = hiveRoot.CreateSubKey(
+            @"Registry\User\S-1-5-21-1000-2000-3000-1001\Software\Contoso\NestedApp",
+            writable: true))
+        {
+            Assert.NotNull(nestedAppKey);
+            nestedAppKey.SetValue("Profile", "HeliumNested", Microsoft.Win32.RegistryValueKind.String);
+            nestedAppKey.SetValue("Enabled", 1, Microsoft.Win32.RegistryValueKind.DWord);
+        }
+
+        // Direct Software\Contoso\NestedApp does not exist at hive root; inspector must resolve Registry\User\<SID>\...
+        var snapshot = MsixPackageInspector.ReadMsixRegistryDat(pkgRoot, @"Software\Contoso\NestedApp");
+        Assert.NotNull(snapshot);
+        Assert.Equal(@"HKEY_CURRENT_USER\Software\Contoso\NestedApp", snapshot.RootPath);
+        Assert.True(snapshot.Keys.TryGetValue(string.Empty, out var rootEntries));
+        Assert.Contains(rootEntries, e => e.Name == "Profile" && e.Kind == CoreRegistryValueKind.String && e.ValueData == "HeliumNested");
+        Assert.Contains(rootEntries, e => e.Name == "Enabled" && e.Kind == CoreRegistryValueKind.DWord && e.ValueData == "1");
+    }
+
     private static class NativeHiveHelper
     {
         [DllImport("advapi32.dll", ExactSpelling = true, CharSet = CharSet.Unicode)]

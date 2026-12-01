@@ -86,21 +86,60 @@ public static class MsixPackageInspector
         }
 
         var datPath = Path.Combine(packageRootDir, "SystemAppData", "Helium", "User.dat");
-        if (!File.Exists(datPath))
+        return ReadRegistryDatFile(datPath, subKeyPath);
+    }
+
+    internal static RegistryTreeSnapshot? ReadRegistryDatFile(string datPath, string subKeyPath)
+    {
+        ArgumentNullException.ThrowIfNull(subKeyPath);
+        return WithLoadedAppHive<RegistryTreeSnapshot?>(
+            datPath,
+            rootKey => ReadSubtreeFromAppHive(rootKey, subKeyPath),
+            fallback: null);
+    }
+
+    internal static T WithLoadedAppHiveSubKey<T>(
+        string datPath,
+        string subKeyPath,
+        Func<RegistryKey, T> reader,
+        T fallback)
+    {
+        ArgumentNullException.ThrowIfNull(subKeyPath);
+        ArgumentNullException.ThrowIfNull(reader);
+
+        var normalizedSubKey = WindowsRegistryHelper.NormalizeSubKeyPath(subKeyPath);
+        return WithLoadedAppHive(
+            datPath,
+            rootKey =>
+            {
+                if (string.IsNullOrEmpty(normalizedSubKey))
+                {
+                    return reader(rootKey);
+                }
+
+                using var subKey = OpenAppHiveSubKey(rootKey, normalizedSubKey);
+                return subKey is null ? fallback : reader(subKey);
+            },
+            fallback);
+    }
+
+    private static T WithLoadedAppHive<T>(string datPath, Func<RegistryKey, T> reader, T fallback)
+    {
+        if (string.IsNullOrWhiteSpace(datPath) || !File.Exists(datPath))
         {
-            return null;
+            return fallback;
         }
 
         try
         {
             if (new FileInfo(datPath).Length == 0)
             {
-                return null;
+                return fallback;
             }
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            return null;
+            return fallback;
         }
 
         SafeRegistryHandle? hiveHandle = null;
@@ -108,7 +147,7 @@ public static class MsixPackageInspector
 
         try
         {
-            // Use dwOptions = 0 first so an already-loaded live MSIX hive can share its handle cleanly.
+            // Use dwOptions = 0 first so an already-loaded live MSIX/user hive can share its handle cleanly.
             var loadErr = PInvoke.RegLoadAppKey(datPath, out hiveHandle, KeyReadAccessMask, dwOptions: 0);
             if (loadErr != WIN32_ERROR.ERROR_SUCCESS)
             {
@@ -118,7 +157,7 @@ public static class MsixPackageInspector
                 tempDatPath = TryCopyHiveToTemp(datPath);
                 if (tempDatPath is null)
                 {
-                    return null;
+                    return fallback;
                 }
 
                 loadErr = PInvoke.RegLoadAppKey(tempDatPath, out hiveHandle, KeyReadAccessMask, RegProcessAppKeyOption);
@@ -126,18 +165,18 @@ public static class MsixPackageInspector
                 {
                     hiveHandle.Dispose();
                     hiveHandle = null;
-                    return null;
+                    return fallback;
                 }
             }
 
             using var rootKey = RegistryKey.FromHandle(hiveHandle);
             hiveHandle = null; // Ownership transferred to rootKey.
 
-            return ReadSubtreeFromAppHive(rootKey, subKeyPath);
+            return reader(rootKey);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Security.SecurityException)
         {
-            return null;
+            return fallback;
         }
         finally
         {
@@ -161,10 +200,16 @@ public static class MsixPackageInspector
             return WindowsRegistryHelper.ReadSubtreeFromKey(rootKey, formattedRootPath);
         }
 
-        using var directSubKey = rootKey.OpenSubKey(normalizedSubKey, writable: false);
+        using var subKey = OpenAppHiveSubKey(rootKey, normalizedSubKey);
+        return subKey is null ? null : WindowsRegistryHelper.ReadSubtreeFromKey(subKey, formattedRootPath);
+    }
+
+    private static RegistryKey? OpenAppHiveSubKey(RegistryKey rootKey, string normalizedSubKey)
+    {
+        var directSubKey = rootKey.OpenSubKey(normalizedSubKey, writable: false);
         if (directSubKey is not null)
         {
-            return WindowsRegistryHelper.ReadSubtreeFromKey(directSubKey, formattedRootPath);
+            return directSubKey;
         }
 
         // Desktop Bridge / Helium User.dat hives may nest virtualized HKCU under Registry\User\<SID>\<subKey>.
@@ -175,10 +220,10 @@ public static class MsixPackageInspector
             {
                 foreach (var sidName in registryUserKey.GetSubKeyNames())
                 {
-                    using var sidSubKey = registryUserKey.OpenSubKey($"{sidName}\\{normalizedSubKey}", writable: false);
+                    var sidSubKey = registryUserKey.OpenSubKey($"{sidName}\\{normalizedSubKey}", writable: false);
                     if (sidSubKey is not null)
                     {
-                        return WindowsRegistryHelper.ReadSubtreeFromKey(sidSubKey, formattedRootPath);
+                        return sidSubKey;
                     }
                 }
             }

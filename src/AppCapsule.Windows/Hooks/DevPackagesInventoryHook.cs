@@ -21,7 +21,23 @@ public sealed class DevPackagesInventoryHook : ICustomAdapterHook
     public const string DevToolsLogicalPath = "packages/dev-tools.json";
     public const string WingetConfigLogicalPath = "winget/config.winget";
 
-    private static readonly TimeSpan WingetTimeout = TimeSpan.FromSeconds(20);
+    private static readonly TimeSpan DefaultWingetTimeout = TimeSpan.FromSeconds(20);
+    private readonly TimeSpan _wingetTimeout;
+
+    public DevPackagesInventoryHook()
+        : this(DefaultWingetTimeout)
+    {
+    }
+
+    internal DevPackagesInventoryHook(TimeSpan wingetTimeout)
+    {
+        if (wingetTimeout <= TimeSpan.Zero)
+        {
+            throw new ArgumentOutOfRangeException(nameof(wingetTimeout), "Winget timeout must be positive.");
+        }
+
+        _wingetTimeout = wingetTimeout;
+    }
 
     public string HookId => "dev-packages-inventory";
 
@@ -47,7 +63,10 @@ public sealed class DevPackagesInventoryHook : ICustomAdapterHook
             };
         }
 
-        var wingetResult = await ProbeWingetAsync(source, ct).ConfigureAwait(false);
+        var warnings = new List<string>();
+        var isPartial = false;
+
+        var wingetResult = await ProbeWingetAsync(_wingetTimeout, source, ct).ConfigureAwait(false);
         if (wingetResult.SkippedOffline)
         {
             return new PrimitiveCaptureResult
@@ -55,6 +74,16 @@ public sealed class DevPackagesInventoryHook : ICustomAdapterHook
                 SkippedOffline = true,
                 Warnings = ["Skipped developer package inventory during offline capture."]
             };
+        }
+
+        if (!string.IsNullOrWhiteSpace(wingetResult.Warning))
+        {
+            warnings.Add(wingetResult.Warning);
+        }
+
+        if (wingetResult.TimedOut)
+        {
+            isPartial = true;
         }
 
         var scoopPackages = await ProbeScoopAsync(source, ct).ConfigureAwait(false);
@@ -95,7 +124,9 @@ public sealed class DevPackagesInventoryHook : ICustomAdapterHook
                     EntryKind.CliInventory,
                     Encoding.UTF8.GetBytes(wingetYaml),
                     SemanticFormat.PlainText)
-            ]
+            ],
+            Warnings = warnings.AsReadOnly(),
+            IsPartial = isPartial
         };
     }
 
@@ -154,13 +185,14 @@ public sealed class DevPackagesInventoryHook : ICustomAdapterHook
         });
     }
 
-    private static async Task<(IReadOnlyList<string> Ids, bool SkippedOffline)> ProbeWingetAsync(
+    private static async Task<(IReadOnlyList<string> Ids, bool SkippedOffline, bool TimedOut, string? Warning)> ProbeWingetAsync(
+        TimeSpan wingetTimeout,
         ICaptureSource source,
         CancellationToken ct)
     {
         var tempExportPath = Path.Combine(Path.GetTempPath(), $"appcapsule-winget-{Guid.NewGuid():N}.json");
         using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        timeoutCts.CancelAfter(WingetTimeout);
+        timeoutCts.CancelAfter(wingetTimeout);
 
         try
         {
@@ -168,26 +200,32 @@ public sealed class DevPackagesInventoryHook : ICustomAdapterHook
             var res = await source.RunCliAsync("winget", args, timeoutCts.Token).ConfigureAwait(false);
             if (res.SkippedOffline)
             {
-                return ([], true);
+                return ([], true, false, null);
+            }
+
+            if (timeoutCts.IsCancellationRequested && !ct.IsCancellationRequested &&
+                !File.Exists(tempExportPath) && res.ExitCode != 0)
+            {
+                return ([], false, true, BuildWingetTimeoutWarning(wingetTimeout));
             }
 
             if (File.Exists(tempExportPath))
             {
                 var json = await File.ReadAllTextAsync(tempExportPath, ct).ConfigureAwait(false);
                 var ids = ParseWingetIdsFromJsonOrText(json);
-                return (ids, false);
+                return (ids, false, false, null);
             }
 
             if (res.ExitCode == 0 && !string.IsNullOrWhiteSpace(res.StdOut))
             {
-                return (ParseWingetIdsFromJsonOrText(res.StdOut), false);
+                return (ParseWingetIdsFromJsonOrText(res.StdOut), false, false, null);
             }
 
-            return ([], false);
+            return ([], false, false, null);
         }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested)
         {
-            return ([], false);
+            return ([], false, true, BuildWingetTimeoutWarning(wingetTimeout));
         }
         finally
         {
@@ -203,6 +241,14 @@ public sealed class DevPackagesInventoryHook : ICustomAdapterHook
                 }
             }
         }
+    }
+
+    private static string BuildWingetTimeoutWarning(TimeSpan wingetTimeout)
+    {
+        var timeoutLabel = wingetTimeout.TotalSeconds >= 1
+            ? $"{wingetTimeout.TotalSeconds:0.#}s"
+            : $"{(int)Math.Max(1, wingetTimeout.TotalMilliseconds)}ms";
+        return $"winget export timed out after {timeoutLabel}; winget package inventory is incomplete.";
     }
 
     private static async Task<IReadOnlyList<DevPackageEntry>> ProbeScoopAsync(ICaptureSource source, CancellationToken ct)
