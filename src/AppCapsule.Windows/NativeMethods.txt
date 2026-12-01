@@ -1,0 +1,11 @@
+RmStartSession
+RmRegisterResources
+RmGetList
+RmEndSession
+AddFontResourceEx
+OpenProcessToken
+LookupPrivilegeValue
+AdjustTokenPrivileges
+CreateFile
+RegLoadAppKey
+ShellExecuteEx
