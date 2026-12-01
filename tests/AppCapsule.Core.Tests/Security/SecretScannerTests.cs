@@ -1,0 +1,207 @@
+using System.Text;
+using AppCapsule.Core.Security;
+
+namespace AppCapsule.Core.Tests.Security;
+
+public sealed class SecretScannerTests
+{
+    [Fact]
+    public void ScanAndScrubStructuredText_ReplacesDpapiHexBase64ChromiumAndTokenKeys_PreservingSiblings()
+    {
+        const string jsonc = """
+            {
+              // Preserve user comment and trailing commas
+              "theme": "dark",
+              "version": "v10.2.1",
+              "use_oauth": false,
+              "empty_token": "",
+              "dpapiBase64": "AQAAANCMnd8BFdERjHoAwE/Cl+sBAAAAu0u+0/00000=",
+              "dpapiAltByte20": "AQAAANCMnd8BFdERjHoAwE/Cl+tBAAAAu0u+0/00000=",
+              "dpapiHex": "01000000D08C9DDF0115D1118C7A00C04FC297EB01000000",
+              "os_crypt": {
+                "encrypted_key": "RFBBUEkBAAAA0Iyd3wEV0RGMegDAT8KX6wEAAAA="
+              },
+              "safeStorage": "v10AbCdEfGhIjKlMnOpQr==",
+              "safeStorageV20": "v20ZyXwVuTsRqPoNmLkJi==",
+              "api_key": "sk-live-secret-12345",
+              "nested": {
+                "refresh_token": "rt-99999",
+                "fontSize": 15,
+              },
+              "oauth": {
+                "enabled": false,
+                "label": "WorkAccount",
+              },
+              "tokens": ["tok-1", "tok-2"],
+            }
+            """;
+
+        var result = new SecretScanner().ScanAndScrubStructuredText(jsonc, SecretScanFormat.Json);
+
+        Assert.True(result.WasModified);
+        Assert.False(result.ContainsRawPrivateKey);
+        Assert.Equal(10, result.Findings.Count);
+
+        // Scrubbed fields contain the exact sentinel.
+        Assert.Contains($"\"dpapiBase64\": \"{SecretScanner.ScrubSentinel}\"", result.ScrubbedText, StringComparison.Ordinal);
+        Assert.Contains($"\"dpapiAltByte20\": \"{SecretScanner.ScrubSentinel}\"", result.ScrubbedText, StringComparison.Ordinal);
+        Assert.Contains($"\"dpapiHex\": \"{SecretScanner.ScrubSentinel}\"", result.ScrubbedText, StringComparison.Ordinal);
+        Assert.Contains($"\"encrypted_key\": \"{SecretScanner.ScrubSentinel}\"", result.ScrubbedText, StringComparison.Ordinal);
+        Assert.Contains($"\"safeStorage\": \"{SecretScanner.ScrubSentinel}\"", result.ScrubbedText, StringComparison.Ordinal);
+        Assert.Contains($"\"safeStorageV20\": \"{SecretScanner.ScrubSentinel}\"", result.ScrubbedText, StringComparison.Ordinal);
+        Assert.Contains($"\"api_key\": \"{SecretScanner.ScrubSentinel}\"", result.ScrubbedText, StringComparison.Ordinal);
+        Assert.Contains($"\"refresh_token\": \"{SecretScanner.ScrubSentinel}\"", result.ScrubbedText, StringComparison.Ordinal);
+        Assert.Contains($"\"tokens\": [\"{SecretScanner.ScrubSentinel}\", \"{SecretScanner.ScrubSentinel}\"]", result.ScrubbedText, StringComparison.Ordinal);
+
+        // Sibling keys, comments, booleans, empty strings, nested non-secret labels, and semver values remain intact.
+        Assert.Contains("// Preserve user comment and trailing commas", result.ScrubbedText, StringComparison.Ordinal);
+        Assert.Contains("\"theme\": \"dark\"", result.ScrubbedText, StringComparison.Ordinal);
+        Assert.Contains("\"version\": \"v10.2.1\"", result.ScrubbedText, StringComparison.Ordinal);
+        Assert.Contains("\"use_oauth\": false", result.ScrubbedText, StringComparison.Ordinal);
+        Assert.Contains("\"empty_token\": \"\"", result.ScrubbedText, StringComparison.Ordinal);
+        Assert.Contains("\"fontSize\": 15,", result.ScrubbedText, StringComparison.Ordinal);
+        Assert.Contains("\"label\": \"WorkAccount\"", result.ScrubbedText, StringComparison.Ordinal);
+
+        // Idempotent on already-scrubbed content.
+        var rescan = new SecretScanner().ScanAndScrubStructuredText(result.ScrubbedText, SecretScanFormat.Json);
+        Assert.False(rescan.WasModified);
+        Assert.Empty(rescan.Findings);
+    }
+
+    [Fact]
+    public void ScanAndScrubStructuredText_HandlesIniXmlRegistryAndPlainTextFormats()
+    {
+        var scanner = new SecretScanner();
+
+        const string ini = """
+            ; keep comment
+            [Auth]
+            oauth=ya29.secret-token
+            empty_secret=
+            user=alice
+            [Crypto]
+            blob=AQAAANCMnd8BFdERjHoAwE/Cl+sBAAAA
+            """;
+
+        var iniResult = scanner.ScanAndScrubStructuredText(ini, SecretScanFormat.Ini);
+        Assert.True(iniResult.WasModified);
+        Assert.Contains("; keep comment", iniResult.ScrubbedText, StringComparison.Ordinal);
+        Assert.Contains($"oauth={SecretScanner.ScrubSentinel}", iniResult.ScrubbedText, StringComparison.Ordinal);
+        Assert.Contains("empty_secret=", iniResult.ScrubbedText, StringComparison.Ordinal);
+        Assert.Contains("user=alice", iniResult.ScrubbedText, StringComparison.Ordinal);
+        Assert.Contains($"blob={SecretScanner.ScrubSentinel}", iniResult.ScrubbedText, StringComparison.Ordinal);
+
+        const string xml = """
+            <?xml version="1.0" encoding="utf-8"?>
+            <Config>
+              <!-- keep xml comment -->
+              <Theme>Dark</Theme>
+              <ApiKey>secret-xml-key</ApiKey>
+              <add key="password" value="p@ssw0rd!" />
+              <EmptySecret></EmptySecret>
+            </Config>
+            """;
+
+        var xmlResult = scanner.ScanAndScrubStructuredText(xml, SecretScanFormat.Xml);
+        Assert.True(xmlResult.WasModified);
+        Assert.StartsWith("<?xml version=\"1.0\" encoding=\"utf-8\"?>", xmlResult.ScrubbedText, StringComparison.Ordinal);
+        Assert.Contains("<!-- keep xml comment -->", xmlResult.ScrubbedText, StringComparison.Ordinal);
+        Assert.Contains("<Theme>Dark</Theme>", xmlResult.ScrubbedText, StringComparison.Ordinal);
+        Assert.Contains($"<ApiKey>{SecretScanner.ScrubSentinel}</ApiKey>", xmlResult.ScrubbedText, StringComparison.Ordinal);
+        Assert.Contains($"value=\"{SecretScanner.ScrubSentinel}\"", xmlResult.ScrubbedText, StringComparison.Ordinal);
+        Assert.Contains("<EmptySecret></EmptySecret>", xmlResult.ScrubbedText, StringComparison.Ordinal);
+
+        const string reg = """
+            Windows Registry Editor Version 5.00
+
+            [HKEY_CURRENT_USER\Software\ExampleApp]
+            "DisplayName"="Example App"
+            "RefreshToken"="rt-reg-123"
+            "ProtectedBlob"=hex:01,00,00,00,d0,8c,9d,df,01,15,d1,11,8c,7a,00,c0,\
+              4f,c2,97,eb,01,00,00,00
+            """;
+
+        var regResult = scanner.ScanAndScrubStructuredText(reg, SecretScanFormat.Registry);
+        Assert.True(regResult.WasModified);
+        Assert.Contains("\"DisplayName\"=\"Example App\"", regResult.ScrubbedText, StringComparison.Ordinal);
+        Assert.Contains($"\"RefreshToken\"=\"{SecretScanner.ScrubSentinel}\"", regResult.ScrubbedText, StringComparison.Ordinal);
+        Assert.Contains($"\"ProtectedBlob\"=\"{SecretScanner.ScrubSentinel}\"", regResult.ScrubbedText, StringComparison.Ordinal);
+        Assert.DoesNotContain("4f,c2,97,eb", regResult.ScrubbedText, StringComparison.OrdinalIgnoreCase);
+
+        const string plainText = """
+            HOST=example.com
+            API_KEY=plain-secret-value
+            note: see AQAAANCMnd8BFdERjHoAwE/Cl+sAAAA for old blob
+            """;
+
+        var plainResult = scanner.ScanAndScrubStructuredText(plainText, SecretScanFormat.PlainText);
+        Assert.True(plainResult.WasModified);
+        Assert.Contains("HOST=example.com", plainResult.ScrubbedText, StringComparison.Ordinal);
+        Assert.Contains($"API_KEY={SecretScanner.ScrubSentinel}", plainResult.ScrubbedText, StringComparison.Ordinal);
+        Assert.Contains($"note: see {SecretScanner.ScrubSentinel} for old blob", plainResult.ScrubbedText, StringComparison.Ordinal);
+
+        const string bomJson = "\uFEFF{\"password\":\"hunter2\",\"safe\":\"ok\"}";
+        var bomResult = scanner.ScanAndScrubStructuredText(bomJson, SecretScanFormat.Json);
+        Assert.True(bomResult.WasModified);
+        Assert.Equal($"\uFEFF{{\"password\":\"{SecretScanner.ScrubSentinel}\",\"safe\":\"ok\"}}", bomResult.ScrubbedText);
+    }
+
+    [Fact]
+    public void ScanBytes_FlagsPemPrivateKey_AsRawPrivateKey()
+    {
+        var scanner = new SecretScanner();
+
+        var pemBytes = Encoding.UTF8.GetBytes("""
+            -----BEGIN OPENSSH PRIVATE KEY-----
+            b3BlbnNzaC1rZXktdjEAAAAABG5vbmUAAAAEbm9uZQAAAAAAAAABAAAAMwAAAAtzc2gtZW
+            -----END OPENSSH PRIVATE KEY-----
+            """);
+
+        var pemResult = scanner.ScanBytes(pemBytes, "{{USERPROFILE}}/.ssh/id_ed25519");
+        Assert.True(pemResult.WasModified);
+        Assert.True(pemResult.ContainsRawPrivateKey);
+        var pemFinding = Assert.Single(pemResult.Findings);
+        Assert.True(pemFinding.IsRawPrivateKey);
+        Assert.Equal("{{USERPROFILE}}/.ssh/id_ed25519", pemFinding.Location);
+        Assert.Contains(SecretScanner.ScrubSentinel, pemResult.ScrubbedText, StringComparison.Ordinal);
+        Assert.DoesNotContain("b3BlbnNzaC1rZXktdjE", pemResult.ScrubbedText, StringComparison.Ordinal);
+
+        // Public keys must NOT be flagged as private keys.
+        var pubBytes = Encoding.UTF8.GetBytes("""
+            -----BEGIN PUBLIC KEY-----
+            MCowBQYDK2VwAyEA1234567890
+            -----END PUBLIC KEY-----
+            """);
+        var pubResult = scanner.ScanBytes(pubBytes, "{{USERPROFILE}}/.ssh/id_ed25519.pub");
+        Assert.False(pubResult.WasModified);
+        Assert.False(pubResult.ContainsRawPrivateKey);
+        Assert.Empty(pubResult.Findings);
+
+        // Raw DPAPI binary header & Chromium v11 binary blob.
+        byte[] dpapiRaw =
+        [
+            0x01, 0x00, 0x00, 0x00, 0xD0, 0x8C, 0x9D, 0xDF,
+            0x01, 0x15, 0xD1, 0x11, 0x8C, 0x7A, 0x00, 0xC0,
+            0x4F, 0xC2, 0x97, 0xEB, 0x01, 0x00, 0x00, 0x00
+        ];
+        var dpapiResult = scanner.ScanBytes(dpapiRaw, "vault/secret.bin");
+        Assert.True(dpapiResult.WasModified);
+        Assert.False(dpapiResult.ContainsRawPrivateKey);
+        Assert.Equal(SecretScanner.ScrubSentinel, dpapiResult.ScrubbedText);
+        Assert.Single(dpapiResult.Findings);
+
+        byte[] v11Raw = [.. "v11"u8, 0xDE, 0xAD, 0xBE, 0xEF, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09];
+        var v11Result = scanner.ScanBytes(v11Raw, "app/token.bin");
+        Assert.True(v11Result.WasModified);
+        Assert.False(v11Result.ContainsRawPrivateKey);
+        Assert.Equal(SecretScanner.ScrubSentinel, v11Result.ScrubbedText);
+        Assert.Single(v11Result.Findings);
+
+        // Benign binary bytes must pass cleanly.
+        byte[] pngHeader = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D];
+        var pngResult = scanner.ScanBytes(pngHeader, "assets/icon.png");
+        Assert.False(pngResult.WasModified);
+        Assert.False(pngResult.ContainsRawPrivateKey);
+        Assert.Empty(pngResult.Findings);
+    }
+}
