@@ -1087,6 +1087,228 @@ public sealed class PrimitivesTests : IDisposable
         }
     }
 
+    [Fact]
+    public async Task XmlXPathPrimitive_RootMatchingXPath_PreservesAllRootAttributesAndChildNodes()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var source = new InMemoryCaptureSource();
+        source.AddTextFile(
+            @"C:\Source\AppData\Roaming\RootXml\config.xml",
+            """
+            <?xml version="1.0" encoding="utf-8"?>
+            <Config version="2" theme="dark">
+              <Editor fontSize="16" />
+              <Plugins>
+                <Plugin name="lint" enabled="true" />
+              </Plugins>
+            </Config>
+            """);
+
+        var manifest = CreateManifest("root-xml");
+        var item = new AdapterItem
+        {
+            Id = "root-config",
+            Type = PrimitiveType.XmlXPath,
+            Path = "%APPDATA%/RootXml/config.xml",
+            XPaths = ["/Config"]
+        };
+
+        var primitive = new XmlXPathPrimitive();
+        var capture = await primitive.CaptureAsync(manifest, item, source, source.BuildTokenizationContext(), ct);
+        var payload = Assert.Single(capture.Payloads);
+        var capturedXml = Encoding.UTF8.GetString(payload.ContentBytes);
+
+        var capDoc = XDocument.Parse(capturedXml);
+        Assert.Equal("2", capDoc.Root!.Attribute("version")?.Value);
+        Assert.Equal("dark", capDoc.Root.Attribute("theme")?.Value);
+        Assert.Equal("16", capDoc.Root.Element("Editor")!.Attribute("fontSize")?.Value);
+        Assert.Equal("lint", capDoc.Root.Element("Plugins")!.Element("Plugin")!.Attribute("name")?.Value);
+
+        var target = new InMemoryCaptureSource(
+            userProfile: @"C:\Target\Users\Bob",
+            appData: @"C:\Target\AppData\Roaming",
+            localAppData: @"C:\Target\AppData\Local");
+        target.AddTextFile(
+            @"C:\Target\AppData\Roaming\RootXml\config.xml",
+            """
+            <?xml version="1.0" encoding="utf-8"?>
+            <Config version="1" theme="light">
+              <Editor fontSize="12" />
+              <LocalOnly keep="yes" />
+            </Config>
+            """);
+
+        var stage = await primitive.StageRestoreAsync(manifest, item, capture.Payloads, target, new Dictionary<string, string>(), ct);
+        var mergedXml = Encoding.UTF8.GetString(Assert.Single(stage.FileWrites).ContentBytes);
+        var mergedDoc = XDocument.Parse(mergedXml);
+        Assert.Equal("2", mergedDoc.Root!.Attribute("version")?.Value);
+        Assert.Equal("dark", mergedDoc.Root.Attribute("theme")?.Value);
+        Assert.Equal("16", mergedDoc.Root.Element("Editor")!.Attribute("fontSize")?.Value);
+        Assert.Equal("lint", mergedDoc.Root.Element("Plugins")!.Element("Plugin")!.Attribute("name")?.Value);
+        Assert.Equal("yes", mergedDoc.Root.Element("LocalOnly")!.Attribute("keep")?.Value);
+    }
+
+    [Fact]
+    public async Task PathRewritePrimitive_MergeMode_OnPlainTextPathsAndUrls_PreservesAllLinesWithoutDriveOrSchemeCollision()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var source = new InMemoryCaptureSource(
+            fixedVolumes:
+            [
+                new KnownVolumeInfo("Media", "WorkMedia", "ABCD-1234", "E:"),
+                new KnownVolumeInfo("Archive", "ArchiveDisk", "EFGH-5678", "F:")
+            ]);
+
+        source.AddTextFile(
+            @"C:\Source\AppData\Roaming\PlaylistApp\bookmarks.txt",
+            """
+            # Source paths and URLs
+            E:\Assets\clip1.mp4
+            E:\Assets\clip2.mp4
+            F:\Archive\movie1.mkv
+            F:\Archive\movie2.mkv
+            https://example.com/feed1
+            https://example.com/feed2
+            """);
+
+        var manifest = CreateManifest("playlist-app");
+        var item = new AdapterItem
+        {
+            Id = "bookmarks",
+            Type = PrimitiveType.PathRewrite,
+            Path = "%APPDATA%/PlaylistApp/bookmarks.txt",
+            RewritePaths = true
+        };
+
+        var primitive = new PathRewritePrimitive();
+        var capture = await primitive.CaptureAsync(manifest, item, source, source.BuildTokenizationContext(), ct);
+
+        var target = new InMemoryCaptureSource(
+            userProfile: @"C:\Target\Users\Bob",
+            appData: @"C:\Target\AppData\Roaming",
+            localAppData: @"C:\Target\AppData\Local");
+        target.AddTextFile(
+            @"C:\Target\AppData\Roaming\PlaylistApp\bookmarks.txt",
+            """
+            # Target existing list
+            G:\Local\existing1.mp4
+            https://local.example/stream
+            """);
+        target.AddTextFile(@"G:\Assets\clip1.mp4", "1");
+        target.AddTextFile(@"G:\Assets\clip2.mp4", "2");
+        target.AddTextFile(@"H:\Archive\movie1.mkv", "3");
+        target.AddTextFile(@"H:\Archive\movie2.mkv", "4");
+
+        var stage = await primitive.StageRestoreAsync(
+            manifest,
+            item,
+            capture.Payloads,
+            target,
+            new Dictionary<string, string>
+            {
+                ["Media"] = @"G:\",
+                ["Archive"] = @"H:\"
+            },
+            ct);
+
+        var write = Assert.Single(stage.FileWrites);
+        var merged = Encoding.UTF8.GetString(write.ContentBytes);
+
+        Assert.Contains(@"G:\Local\existing1.mp4", merged, StringComparison.Ordinal);
+        Assert.Contains("https://local.example/stream", merged, StringComparison.Ordinal);
+        Assert.Contains(@"G:\Assets\clip1.mp4", merged, StringComparison.Ordinal);
+        Assert.Contains(@"G:\Assets\clip2.mp4", merged, StringComparison.Ordinal);
+        Assert.Contains(@"H:\Archive\movie1.mkv", merged, StringComparison.Ordinal);
+        Assert.Contains(@"H:\Archive\movie2.mkv", merged, StringComparison.Ordinal);
+        Assert.Contains("https://example.com/feed1", merged, StringComparison.Ordinal);
+        Assert.Contains("https://example.com/feed2", merged, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task PathRewriteAndFileGlob_MergeMode_OnArrayRootedJsonc_SucceedsWithoutThrowingJsonException()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var source = new InMemoryCaptureSource(
+            fixedVolumes: [new KnownVolumeInfo("Tools", "ToolDrive", "1111-2222", "E:")]);
+
+        source.AddTextFile(
+            @"C:\Source\AppData\Roaming\Code\User\keybindings.json",
+            """
+            [
+              // Custom keybindings
+              {
+                "key": "ctrl+k",
+                "command": "workbench.action.terminal.runSelectedText",
+                "args": "E:\\Scripts\\run.ps1",
+                "api_key": "src-secret"
+              }
+            ]
+            """);
+
+        var manifest = CreateManifest("vscode");
+        var pathRewriteItem = new AdapterItem
+        {
+            Id = "keybindings-rewrite",
+            Type = PrimitiveType.PathRewrite,
+            Path = "%APPDATA%/Code/User/keybindings.json",
+            RewritePaths = true
+        };
+        var fileGlobItem = new AdapterItem
+        {
+            Id = "keybindings-glob",
+            Type = PrimitiveType.FileGlob,
+            RestoreMode = RestoreMode.Merge,
+            Path = "%APPDATA%/Code/User/keybindings.json",
+            RewritePaths = true
+        };
+
+        var target = new InMemoryCaptureSource(
+            userProfile: @"C:\Target\Users\Bob",
+            appData: @"C:\Target\AppData\Roaming",
+            localAppData: @"C:\Target\AppData\Local");
+        target.AddTextFile(
+            @"C:\Target\AppData\Roaming\Code\User\keybindings.json",
+            """
+            [
+              { "key": "ctrl+b", "command": "workbench.action.toggleSidebarVisibility" }
+            ]
+            """);
+        target.AddTextFile(@"F:\Scripts\run.ps1", "Write-Host ok");
+
+        var rewritePrimitive = new PathRewritePrimitive();
+        var rewriteCapture = await rewritePrimitive.CaptureAsync(manifest, pathRewriteItem, source, source.BuildTokenizationContext(), ct);
+        var rewriteStage = await rewritePrimitive.StageRestoreAsync(
+            manifest,
+            pathRewriteItem,
+            rewriteCapture.Payloads,
+            target,
+            new Dictionary<string, string> { ["Tools"] = @"F:\" },
+            ct);
+
+        var rewriteText = Encoding.UTF8.GetString(Assert.Single(rewriteStage.FileWrites).ContentBytes);
+        Assert.Contains(@"F:\\Scripts\\run.ps1", rewriteText, StringComparison.Ordinal);
+        Assert.DoesNotContain(SecretScanner.ScrubSentinel, rewriteText, StringComparison.Ordinal);
+        using (var doc = JsonDocument.Parse(rewriteText, new JsonDocumentOptions { CommentHandling = JsonCommentHandling.Skip, AllowTrailingCommas = true }))
+        {
+            Assert.Equal(JsonValueKind.Array, doc.RootElement.ValueKind);
+            Assert.Equal("ctrl+k", doc.RootElement[0].GetProperty("key").GetString());
+        }
+
+        var globPrimitive = new FileGlobPrimitive();
+        var globCapture = await globPrimitive.CaptureAsync(manifest, fileGlobItem, source, source.BuildTokenizationContext(), ct);
+        var globStage = await globPrimitive.StageRestoreAsync(
+            manifest,
+            fileGlobItem,
+            globCapture.Payloads,
+            target,
+            new Dictionary<string, string> { ["Tools"] = @"F:\" },
+            ct);
+
+        var globText = Encoding.UTF8.GetString(Assert.Single(globStage.FileWrites).ContentBytes);
+        Assert.Contains(@"F:\\Scripts\\run.ps1", globText, StringComparison.Ordinal);
+        Assert.DoesNotContain(SecretScanner.ScrubSentinel, globText, StringComparison.Ordinal);
+    }
+
     private static AdapterManifest CreateManifest(string id) => new()
     {
         SchemaVersion = 1,

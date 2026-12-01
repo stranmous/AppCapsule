@@ -113,7 +113,7 @@ internal static partial class PrimitiveSupport
     private static partial Regex VolumeReferenceRegex();
 
     [GeneratedRegex(
-        @"^(?<prefix>(?:export\s+)?)(?<key>[A-Za-z0-9_.-]+)(?<sep>\s*[:=]\s*)(?<rawVal>.*)$",
+        @"^(?!\s*[A-Za-z]:[\\/])(?!\s*[A-Za-z][A-Za-z0-9+.-]*://)(?<prefix>(?:export[ \t]+)?)(?<key>[A-Za-z0-9_.-]+)(?<sep>[ \t]*=[ \t]*|[ \t]*:(?=[ \t]+\S|[ \t]*$)[ \t]*)(?<rawVal>.*)$",
         RegexOptions.CultureInvariant)]
     private static partial Regex PlainTextKeyValueRegex();
 
@@ -624,7 +624,7 @@ internal static partial class PrimitiveSupport
 
             var merged = effectiveFormat switch
             {
-                SemanticFormat.Json => JsoncSpanPatcher.Patch(targetText, capturedText),
+                SemanticFormat.Json => MergeJsonPreservingNonObjects(targetText, capturedText),
                 SemanticFormat.Ini => IniSectionPrimitive.MergeIniPreservingComments(targetText, capturedText),
                 SemanticFormat.Xml => XmlXPathPrimitive.MergeXmlDocuments(targetText, capturedText, []),
                 _ => MergePlainTextPreservingCommentsAndSecrets(targetText, capturedText)
@@ -640,13 +640,60 @@ internal static partial class PrimitiveSupport
 
         var stripped = effectiveFormat switch
         {
-            SemanticFormat.Json => JsoncSpanPatcher.StripScrubbedSentinels(capturedText),
+            SemanticFormat.Json => StripJsonSentinelsIfValid(capturedText),
             SemanticFormat.Ini => IniSectionPrimitive.StripScrubbedIniEntries(capturedText),
             SemanticFormat.Xml => XmlXPathPrimitive.StripScrubbedSentinelsFromXml(capturedText),
             _ => StripScrubbedPlainTextLines(capturedText)
         };
 
         return Encoding.UTF8.GetBytes(stripped);
+    }
+
+    private static string MergeJsonPreservingNonObjects(string targetText, string capturedText)
+    {
+        if (string.IsNullOrWhiteSpace(targetText) ||
+            !TryGetJsonRootKind(targetText, out var targetKind) ||
+            !TryGetJsonRootKind(capturedText, out var capturedKind) ||
+            targetKind != System.Text.Json.JsonValueKind.Object ||
+            capturedKind != System.Text.Json.JsonValueKind.Object)
+        {
+            return capturedText.Contains(SecretScanner.ScrubSentinel, StringComparison.Ordinal)
+                ? StripJsonSentinelsIfValid(capturedText)
+                : capturedText;
+        }
+
+        return JsoncSpanPatcher.Patch(targetText, capturedText);
+    }
+
+    private static string StripJsonSentinelsIfValid(string capturedText) =>
+        TryGetJsonRootKind(capturedText, out _)
+            ? JsoncSpanPatcher.StripScrubbedSentinels(capturedText)
+            : StripScrubbedPlainTextLines(capturedText);
+
+    private static bool TryGetJsonRootKind(string jsonc, out System.Text.Json.JsonValueKind rootKind)
+    {
+        var clean = jsonc.Length > 0 && jsonc[0] == '\uFEFF' ? jsonc[1..] : jsonc;
+        if (string.IsNullOrWhiteSpace(clean))
+        {
+            rootKind = default;
+            return false;
+        }
+
+        try
+        {
+            using var doc = System.Text.Json.JsonDocument.Parse(clean, new System.Text.Json.JsonDocumentOptions
+            {
+                CommentHandling = System.Text.Json.JsonCommentHandling.Skip,
+                AllowTrailingCommas = true
+            });
+            rootKind = doc.RootElement.ValueKind;
+            return true;
+        }
+        catch (System.Text.Json.JsonException)
+        {
+            rootKind = default;
+            return false;
+        }
     }
 
     private static string MergePlainTextPreservingCommentsAndSecrets(string targetText, string capturedText)

@@ -564,7 +564,8 @@ public static class JsoncSpanPatcher
                 writer.WriteStartArray();
                 foreach (var item in element.EnumerateArray())
                 {
-                    if (skipSentinels && IsScrubSentinelString(item))
+                    if (skipSentinels &&
+                        (IsScrubSentinelString(item) || IsEmptyAfterStrippingSentinels(item)))
                     {
                         continue;
                     }

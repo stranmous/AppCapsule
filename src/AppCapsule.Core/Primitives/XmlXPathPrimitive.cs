@@ -268,6 +268,32 @@ public sealed partial class XmlXPathPrimitive : IAdapterPrimitive
             return sourceElement;
         }
 
+        if (chain.Count == 1)
+        {
+            var sparseRoot = sourceToSparse[sourceElement];
+            if (copyFullContent)
+            {
+                if (!sparseRoot.HasElements && !sparseRoot.Attributes().Any(static a => !a.IsNamespaceDeclaration))
+                {
+                    sparseRoot.ReplaceAttributes(sourceElement.Attributes());
+                    sparseRoot.ReplaceNodes(sourceElement.Nodes().Select(static n => n switch
+                    {
+                        XElement el => new XElement(el),
+                        XText txt => new XText(txt),
+                        XComment cmt => new XComment(cmt),
+                        _ => n
+                    }));
+                    RegisterClonedSubtree(sourceElement, sparseRoot, sourceToSparse);
+                }
+                else
+                {
+                    MergeElementRecursive(sparseRoot, sourceElement);
+                }
+            }
+
+            return sparseRoot;
+        }
+
         for (var i = 1; i < chain.Count; i++)
         {
             var srcNode = chain[i];
