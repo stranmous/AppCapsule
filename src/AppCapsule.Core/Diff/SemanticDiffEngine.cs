@@ -1,5 +1,6 @@
 using System.Text;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using System.Xml.Linq;
 using AppCapsule.Core.Security;
 
@@ -9,10 +10,20 @@ namespace AppCapsule.Core.Diff;
 /// Produces noise-filtered structured <see cref="DiffChange"/> lists with secret redaction
 /// and LCS-based unified contextual line diffs for plain-text configuration files.
 /// </summary>
-public sealed class SemanticDiffEngine
+public sealed partial class SemanticDiffEngine
 {
     private readonly SemanticNormalizer _normalizer = new();
     private readonly SecretScanner _secretScanner = new();
+
+    [GeneratedRegex(
+        @"-----BEGIN [A-Z0-9 \-]*PRIVATE KEY(?: BLOCK)?-----",
+        RegexOptions.CultureInvariant)]
+    private static partial Regex PemPrivateKeyHeaderRegex();
+
+    [GeneratedRegex(
+        @"-----END [A-Z0-9 \-]*PRIVATE KEY(?: BLOCK)?-----",
+        RegexOptions.CultureInvariant)]
+    private static partial Regex PemPrivateKeyFooterRegex();
 
     /// <summary>
     /// Compares <paramref name="oldContent"/> and <paramref name="newContent"/> after applying
@@ -583,20 +594,10 @@ public sealed class SemanticDiffEngine
 
     private IReadOnlyList<DiffChange> DiffPlainTextAsStructured(string oldContent, string newContent)
     {
-        var oldNorm = SemanticNormalizer.NormalizeLineEndings(SemanticNormalizer.StripUtf8Bom(oldContent));
-        var newNorm = SemanticNormalizer.NormalizeLineEndings(SemanticNormalizer.StripUtf8Bom(newContent));
-
-        var oldScrub = string.IsNullOrEmpty(oldNorm)
-            ? string.Empty
-            : _secretScanner.ScanAndScrubStructuredText(oldNorm, SecretScanFormat.PlainText).ScrubbedText;
-        var newScrub = string.IsNullOrEmpty(newNorm)
-            ? string.Empty
-            : _secretScanner.ScanAndScrubStructuredText(newNorm, SecretScanFormat.PlainText).ScrubbedText;
-
-        var oldLines = SplitLinesForUnifiedDiff(oldNorm);
-        var newLines = SplitLinesForUnifiedDiff(newNorm);
-        var oldScrubLines = SplitLinesForUnifiedDiff(oldScrub);
-        var newScrubLines = SplitLinesForUnifiedDiff(newScrub);
+        var oldLines = SplitLinesForUnifiedDiff(oldContent);
+        var newLines = SplitLinesForUnifiedDiff(newContent);
+        var oldScrubLines = ScrubPlainTextLinesLineByLine(oldLines);
+        var newScrubLines = ScrubPlainTextLinesLineByLine(newLines);
 
         var ops = ComputeEditOps(oldLines, newLines);
         var changes = new List<DiffChange>();
@@ -633,8 +634,8 @@ public sealed class SemanticDiffEngine
                 var newIdx = inserts[p];
                 var oldRaw = oldLines[oldIdx];
                 var newRaw = newLines[newIdx];
-                var oldScr = oldIdx < oldScrubLines.Length ? oldScrubLines[oldIdx] : oldRaw;
-                var newScr = newIdx < newScrubLines.Length ? newScrubLines[newIdx] : newRaw;
+                var oldScr = oldScrubLines[oldIdx];
+                var newScr = newScrubLines[newIdx];
 
                 var oldReported = RedactValueIfNeeded(oldRaw, oldScr);
                 var newReported = RedactValueIfNeeded(newRaw, newScr);
@@ -648,7 +649,7 @@ public sealed class SemanticDiffEngine
             {
                 var oldIdx = deletes[p];
                 var oldRaw = oldLines[oldIdx];
-                var oldScr = oldIdx < oldScrubLines.Length ? oldScrubLines[oldIdx] : oldRaw;
+                var oldScr = oldScrubLines[oldIdx];
                 changes.Add(new DiffChange($"line:{oldIdx + 1}", DiffChangeKind.Removed, RedactValueIfNeeded(oldRaw, oldScr), null));
             }
 
@@ -656,12 +657,50 @@ public sealed class SemanticDiffEngine
             {
                 var newIdx = inserts[p];
                 var newRaw = newLines[newIdx];
-                var newScr = newIdx < newScrubLines.Length ? newScrubLines[newIdx] : newRaw;
+                var newScr = newScrubLines[newIdx];
                 changes.Add(new DiffChange($"line:{newIdx + 1}", DiffChangeKind.Added, null, RedactValueIfNeeded(newRaw, newScr)));
             }
         }
 
         return changes.AsReadOnly();
+    }
+
+    private string[] ScrubPlainTextLinesLineByLine(string[] lines)
+    {
+        var scrubbed = new string[lines.Length];
+        var inPemBlock = false;
+
+        for (var i = 0; i < lines.Length; i++)
+        {
+            var line = lines[i];
+            if (PemPrivateKeyHeaderRegex().IsMatch(line))
+            {
+                scrubbed[i] = SecretScanner.ScrubSentinel;
+                if (!PemPrivateKeyFooterRegex().IsMatch(line))
+                {
+                    inPemBlock = true;
+                }
+
+                continue;
+            }
+
+            if (inPemBlock)
+            {
+                scrubbed[i] = SecretScanner.ScrubSentinel;
+                if (PemPrivateKeyFooterRegex().IsMatch(line))
+                {
+                    inPemBlock = false;
+                }
+
+                continue;
+            }
+
+            scrubbed[i] = string.IsNullOrWhiteSpace(line)
+                ? line
+                : _secretScanner.ScanAndScrubStructuredText(line, SecretScanFormat.PlainText).ScrubbedText;
+        }
+
+        return scrubbed;
     }
 
     private static IReadOnlyList<DiffChange> CompareLeaves(
@@ -757,10 +796,45 @@ public sealed class SemanticDiffEngine
     {
         var oldIsSentinel = oldRaw.Contains(SecretScanner.ScrubSentinel, StringComparison.Ordinal);
         var newIsSentinel = newRaw.Contains(SecretScanner.ScrubSentinel, StringComparison.Ordinal);
-        var oldIsScrubbed = oldIsSentinel || string.Equals(oldScrubbed, SecretScanner.ScrubSentinel, StringComparison.Ordinal);
-        var newIsScrubbed = newIsSentinel || string.Equals(newScrubbed, SecretScanner.ScrubSentinel, StringComparison.Ordinal);
+        if (!oldIsSentinel && !newIsSentinel)
+        {
+            return false;
+        }
 
-        return (oldIsSentinel && newIsScrubbed) || (newIsSentinel && oldIsScrubbed);
+        var oldCanonical = NormalizeSentinelComparable(oldScrubbed);
+        var newCanonical = NormalizeSentinelComparable(newScrubbed);
+        if (!oldCanonical.Contains(SecretScanner.ScrubSentinel, StringComparison.Ordinal) ||
+            !newCanonical.Contains(SecretScanner.ScrubSentinel, StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        return string.Equals(oldCanonical, newCanonical, StringComparison.Ordinal);
+    }
+
+    private static string NormalizeSentinelComparable(string value)
+    {
+        var trimmed = value.Trim();
+        if (trimmed.Length >= 2 &&
+            ((trimmed[0] == '"' && trimmed[^1] == '"') ||
+             (trimmed[0] == '\'' && trimmed[^1] == '\'')))
+        {
+            return trimmed[1..^1];
+        }
+
+        const string doubleQuotedSentinel = $"\"{SecretScanner.ScrubSentinel}\"";
+        const string singleQuotedSentinel = $"'{SecretScanner.ScrubSentinel}'";
+        if (trimmed.EndsWith(doubleQuotedSentinel, StringComparison.Ordinal))
+        {
+            return string.Concat(trimmed.AsSpan(0, trimmed.Length - doubleQuotedSentinel.Length), SecretScanner.ScrubSentinel);
+        }
+
+        if (trimmed.EndsWith(singleQuotedSentinel, StringComparison.Ordinal))
+        {
+            return string.Concat(trimmed.AsSpan(0, trimmed.Length - singleQuotedSentinel.Length), SecretScanner.ScrubSentinel);
+        }
+
+        return trimmed;
     }
 
     private static string RedactValueIfNeeded(string rawValue, string scrubbedValue)

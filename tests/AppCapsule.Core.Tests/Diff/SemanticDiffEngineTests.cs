@@ -567,4 +567,119 @@ public sealed class SemanticDiffEngineTests
         Assert.Equal(["@@ -0,0 +1,2 @@", "+first", "+second"], engine.DiffUnifiedLines("", "first\nsecond\n"));
         Assert.Equal(["@@ -1,2 +0,0 @@", "-first", "-second"], engine.DiffUnifiedLines("first\nsecond\n", ""));
     }
+
+    [Fact]
+    public void DiffStructured_PlainText_RedactsMultilinePemPrivateKeyAndTrailingSecrets_WithoutLineMisalignment()
+    {
+        var engine = new SemanticDiffEngine();
+
+        const string oldPlain = """
+            host = example.com
+            user = alice
+            """;
+
+        const string newPlain = """
+            host = example.com
+            -----BEGIN OPENSSH PRIVATE KEY-----
+            b3BlbnNzaC1rZXktdjEAAAAABG5vbmUAAAAEbm9uZQAAAAAAAAABAAAAMwAAAAtzc2gtZW
+            QyNTUxOQAAACBExampleSecretKeyMaterialLine2AAAAAAAAAAAAAAAAAAAAAAAAAAAA
+            AAAACkFsaWNlQGhvc3QBAg==
+            -----END OPENSSH PRIVATE KEY-----
+            api_key = second-secret
+            user = bob
+            """;
+
+        var changes = engine.DiffStructured(oldPlain, newPlain, SemanticFormat.PlainText, SemanticNormalizationOptions.Empty);
+
+        Assert.NotEmpty(changes);
+        Assert.Contains(
+            new DiffChange("line:2", DiffChangeKind.Modified, "user = alice", SecretScanner.ScrubSentinel),
+            changes);
+        Assert.Contains(
+            new DiffChange("line:8", DiffChangeKind.Added, null, "user = bob"),
+            changes);
+
+        foreach (var change in changes)
+        {
+            Assert.DoesNotContain("BEGIN OPENSSH PRIVATE KEY", change.NewValue ?? string.Empty, StringComparison.Ordinal);
+            Assert.DoesNotContain("END OPENSSH PRIVATE KEY", change.NewValue ?? string.Empty, StringComparison.Ordinal);
+            Assert.DoesNotContain("b3BlbnNzaC1rZXktdjE", change.NewValue ?? string.Empty, StringComparison.Ordinal);
+            Assert.DoesNotContain("ExampleSecretKeyMaterialLine2", change.NewValue ?? string.Empty, StringComparison.Ordinal);
+            Assert.DoesNotContain("AAAACkFsaWNlQGhvc3QBAg==", change.NewValue ?? string.Empty, StringComparison.Ordinal);
+            Assert.DoesNotContain("second-secret", change.NewValue ?? string.Empty, StringComparison.Ordinal);
+        }
+
+        // Also verify removal of a multi-line PEM + trailing secret never leaks raw lines via OldValue.
+        var removalChanges = engine.DiffStructured(newPlain, oldPlain, SemanticFormat.PlainText, SemanticNormalizationOptions.Empty);
+        Assert.NotEmpty(removalChanges);
+        foreach (var change in removalChanges)
+        {
+            Assert.DoesNotContain("BEGIN OPENSSH PRIVATE KEY", change.OldValue ?? string.Empty, StringComparison.Ordinal);
+            Assert.DoesNotContain("END OPENSSH PRIVATE KEY", change.OldValue ?? string.Empty, StringComparison.Ordinal);
+            Assert.DoesNotContain("b3BlbnNzaC1rZXktdjE", change.OldValue ?? string.Empty, StringComparison.Ordinal);
+            Assert.DoesNotContain("ExampleSecretKeyMaterialLine2", change.OldValue ?? string.Empty, StringComparison.Ordinal);
+            Assert.DoesNotContain("AAAACkFsaWNlQGhvc3QBAg==", change.OldValue ?? string.Empty, StringComparison.Ordinal);
+            Assert.DoesNotContain("second-secret", change.OldValue ?? string.Empty, StringComparison.Ordinal);
+        }
+    }
+
+    [Fact]
+    public void DiffStructured_QuotedIniAndPlainTextScrubbedSnapshots_DoNotEmitSpuriousDriftAgainstLiveSecrets()
+    {
+        var engine = new SemanticDiffEngine();
+
+        // Quoted INI scrubbed snapshot vs active live secret.
+        string oldQuotedIni = $"""
+            [Auth]
+            api_key="{SecretScanner.ScrubSentinel}"
+            theme="light"
+            """;
+        const string newLiveIni = """
+            [Auth]
+            api_key="live-tok"
+            theme="dark"
+            """;
+
+        var iniChanges = engine.DiffStructured(oldQuotedIni, newLiveIni, SemanticFormat.Ini, SemanticNormalizationOptions.Empty);
+        var iniChange = Assert.Single(iniChanges);
+        Assert.Equal(new DiffChange("Auth.theme", DiffChangeKind.Modified, "\"light\"", "\"dark\""), iniChange);
+
+        // Unquoted/different-secret INI still reports Modified (redacted) when neither side is ScrubSentinel.
+        const string oldRawIni = """
+            [Auth]
+            api_key="raw-secret-a"
+            """;
+        const string newRawIni = """
+            [Auth]
+            api_key="raw-secret-b"
+            """;
+        var rawIniChanges = engine.DiffStructured(oldRawIni, newRawIni, SemanticFormat.Ini, SemanticNormalizationOptions.Empty);
+        Assert.Equal(
+            [new DiffChange("Auth.api_key", DiffChangeKind.Modified, SecretScanner.ScrubSentinel, SecretScanner.ScrubSentinel)],
+            rawIniChanges);
+
+        // PlainText scrubbed snapshot vs active live secret.
+        string oldPlain = $"""
+            api_key = {SecretScanner.ScrubSentinel}
+            theme = light
+            """;
+        const string newPlain = """
+            api_key = live-tok
+            theme = dark
+            """;
+
+        var plainChanges = engine.DiffStructured(oldPlain, newPlain, SemanticFormat.PlainText, SemanticNormalizationOptions.Empty);
+        var plainChange = Assert.Single(plainChanges);
+        Assert.Equal(new DiffChange("line:2", DiffChangeKind.Modified, "theme = light", "theme = dark"), plainChange);
+
+        // Two distinct un-scrubbed raw secrets in PlainText still report Modified (redacted).
+        var rawPlainChanges = engine.DiffStructured(
+            "api_key = secret-A\n",
+            "api_key = secret-B\n",
+            SemanticFormat.PlainText,
+            SemanticNormalizationOptions.Empty);
+        Assert.Equal(
+            [new DiffChange("line:1", DiffChangeKind.Modified, SecretScanner.ScrubSentinel, SecretScanner.ScrubSentinel)],
+            rawPlainChanges);
+    }
 }
