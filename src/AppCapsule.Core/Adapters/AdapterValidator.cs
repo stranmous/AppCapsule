@@ -43,6 +43,10 @@ public static partial class AdapterValidator
             errors.Add("Adapter name must not be empty.");
         }
 
+        ValidateOptionalNonBlank(manifest.Version, "version", errors);
+        ValidateNonBlankStrings(manifest.ProcessesToClose, "processesToClose", errors);
+        ValidateNonBlankStrings(manifest.PostRestoreNotes, "postRestoreNotes", errors);
+
         if (!Enum.IsDefined(manifest.Category))
         {
             errors.Add($"Adapter category '{manifest.Category}' is not defined.");
@@ -77,8 +81,15 @@ public static partial class AdapterValidator
                 continue;
             }
 
+            ValidateOptionalNonBlank(definition.RootOverride, $"channels.{channelName}.rootOverride", errors);
+
             var probe = definition.Detect;
-            var hasPathProbe = probe.Paths.Any(static p => !string.IsNullOrWhiteSpace(p));
+            ValidateOptionalNonBlank(probe.WingetId, $"channels.{channelName}.detect.wingetId", errors);
+            ValidateOptionalNonBlank(probe.RegistryKey, $"channels.{channelName}.detect.registryKey", errors);
+            ValidateOptionalNonBlank(probe.PackageFamilyName, $"channels.{channelName}.detect.packageFamilyName", errors);
+            ValidateNonBlankStrings(probe.Paths, $"channels.{channelName}.detect.paths", errors);
+
+            var hasPathProbe = probe.Paths.Count > 0 && probe.Paths.All(static p => !string.IsNullOrWhiteSpace(p));
             var hasProbe =
                 !string.IsNullOrWhiteSpace(probe.WingetId) ||
                 hasPathProbe ||
@@ -134,8 +145,29 @@ public static partial class AdapterValidator
                 errors.Add($"Item '{item.Id}' has unsupported restoreMode '{explicitMode}'.");
             }
 
+            ValidateItemStrings(item, errors);
             ValidateItemPrimitive(item, registeredHookIds, errors);
         }
+    }
+
+    private static void ValidateItemStrings(AdapterItem item, List<string> errors)
+    {
+        var prefix = $"items['{item.Id}']";
+        ValidateOptionalNonBlank(item.Path, $"{prefix}.path", errors);
+        ValidateOptionalNonBlank(item.RegistryKey, $"{prefix}.registryKey", errors);
+        ValidateOptionalNonBlank(item.Table, $"{prefix}.table", errors);
+        ValidateOptionalNonBlank(item.Executable, $"{prefix}.executable", errors);
+        ValidateOptionalNonBlank(item.HookId, $"{prefix}.hookId", errors);
+
+        ValidateNonBlankStrings(item.Include, $"{prefix}.include", errors);
+        ValidateNonBlankStrings(item.Exclude, $"{prefix}.exclude", errors);
+        ValidateNonBlankStrings(item.IncludeKeys, $"{prefix}.includeKeys", errors);
+        ValidateNonBlankStrings(item.ExcludeKeys, $"{prefix}.excludeKeys", errors);
+        ValidateNonBlankStrings(item.ExcludeSections, $"{prefix}.excludeSections", errors);
+        ValidateNonBlankStrings(item.ExcludeValues, $"{prefix}.excludeValues", errors);
+        ValidateNonBlankStrings(item.XPaths, $"{prefix}.xpaths", errors);
+        ValidateNonBlankStrings(item.IncludeKeyPrefixes, $"{prefix}.includeKeyPrefixes", errors);
+        ValidateNonBlankStrings(item.ExcludeKeyPrefixes, $"{prefix}.excludeKeyPrefixes", errors);
     }
 
     private static void ValidateItemPrimitive(
@@ -228,6 +260,27 @@ public static partial class AdapterValidator
             if (!Enum.IsDefined(rule.Severity))
             {
                 errors.Add($"Compatibility rule at index {index} has invalid severity '{rule.Severity}'.");
+            }
+
+            ValidateOptionalNonBlank(rule.Message, $"compatibilityRules[{index}].message", errors);
+        }
+    }
+
+    private static void ValidateOptionalNonBlank(string? value, string fieldName, List<string> errors)
+    {
+        if (value is not null && string.IsNullOrWhiteSpace(value))
+        {
+            errors.Add($"Field '{fieldName}' must not be empty or whitespace when specified.");
+        }
+    }
+
+    private static void ValidateNonBlankStrings(IReadOnlyList<string> values, string fieldName, List<string> errors)
+    {
+        for (var index = 0; index < values.Count; index++)
+        {
+            if (string.IsNullOrWhiteSpace(values[index]))
+            {
+                errors.Add($"Field '{fieldName}[{index}]' must not be null, empty, or whitespace.");
             }
         }
     }

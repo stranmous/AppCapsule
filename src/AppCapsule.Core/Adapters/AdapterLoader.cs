@@ -119,7 +119,7 @@ public sealed class AdapterLoader
                         : new ChannelDetectProbe
                         {
                             WingetId = channelDto.Detect.WingetId,
-                            Paths = FreezeStrings(channelDto.Detect.Paths),
+                            Paths = FreezeStrings(channelDto.Detect.Paths, $"channels.{channelName}.detect.paths", sourcePath),
                             RegistryKey = channelDto.Detect.RegistryKey,
                             PackageFamilyName = channelDto.Detect.PackageFamilyName
                         },
@@ -143,15 +143,15 @@ public sealed class AdapterLoader
                     RestoreMode = itemDto.RestoreMode,
                     Path = itemDto.Path,
                     RegistryKey = itemDto.RegistryKey,
-                    Include = FreezeStrings(itemDto.Include),
-                    Exclude = FreezeStrings(itemDto.Exclude),
-                    IncludeKeys = FreezeStrings(itemDto.IncludeKeys),
-                    ExcludeKeys = FreezeStrings(itemDto.ExcludeKeys),
-                    ExcludeSections = FreezeStrings(itemDto.ExcludeSections),
-                    ExcludeValues = FreezeStrings(itemDto.ExcludeValues),
-                    XPaths = FreezeStrings(itemDto.XPaths),
-                    IncludeKeyPrefixes = FreezeStrings(itemDto.IncludeKeyPrefixes),
-                    ExcludeKeyPrefixes = FreezeStrings(itemDto.ExcludeKeyPrefixes),
+                    Include = FreezeStrings(itemDto.Include, $"items[{index}].include", sourcePath),
+                    Exclude = FreezeStrings(itemDto.Exclude, $"items[{index}].exclude", sourcePath),
+                    IncludeKeys = FreezeStrings(itemDto.IncludeKeys, $"items[{index}].includeKeys", sourcePath),
+                    ExcludeKeys = FreezeStrings(itemDto.ExcludeKeys, $"items[{index}].excludeKeys", sourcePath),
+                    ExcludeSections = FreezeStrings(itemDto.ExcludeSections, $"items[{index}].excludeSections", sourcePath),
+                    ExcludeValues = FreezeStrings(itemDto.ExcludeValues, $"items[{index}].excludeValues", sourcePath),
+                    XPaths = FreezeStrings(itemDto.XPaths, $"items[{index}].xpaths", sourcePath),
+                    IncludeKeyPrefixes = FreezeStrings(itemDto.IncludeKeyPrefixes, $"items[{index}].includeKeyPrefixes", sourcePath),
+                    ExcludeKeyPrefixes = FreezeStrings(itemDto.ExcludeKeyPrefixes, $"items[{index}].excludeKeyPrefixes", sourcePath),
                     Table = itemDto.Table,
                     Executable = itemDto.Executable,
                     Args = itemDto.Args,
@@ -188,16 +188,31 @@ public sealed class AdapterLoader
             Version = dto.Version,
             Category = dto.Category ?? (AdapterCategory)(-1),
             SupportLevel = dto.SupportLevel ?? (SupportLevel)(-1),
-            ProcessesToClose = FreezeStrings(dto.ProcessesToClose),
+            ProcessesToClose = FreezeStrings(dto.ProcessesToClose, "processesToClose", sourcePath),
             RequiresElevation = dto.RequiresElevation,
             Channels = new ReadOnlyDictionary<string, ChannelDefinition>(channels),
             Items = items.ToArray().AsReadOnly(),
             CompatibilityRules = rules.ToArray().AsReadOnly(),
-            PostRestoreNotes = FreezeStrings(dto.PostRestoreNotes),
+            PostRestoreNotes = FreezeStrings(dto.PostRestoreNotes, "postRestoreNotes", sourcePath),
             SourcePath = sourcePath
         };
     }
 
-    private static IReadOnlyList<string> FreezeStrings(List<string>? values) =>
-        values is { Count: > 0 } ? values.ToArray().AsReadOnly() : [];
+    private static IReadOnlyList<string> FreezeStrings(List<string>? values, string fieldName, string sourcePath)
+    {
+        if (values is not { Count: > 0 })
+        {
+            return [];
+        }
+
+        for (var index = 0; index < values.Count; index++)
+        {
+            if (values[index] is null)
+            {
+                throw new InvalidDataException($"Field '{fieldName}[{index}]' in '{sourcePath}' cannot be null.");
+            }
+        }
+
+        return values.ToArray().AsReadOnly();
+    }
 }

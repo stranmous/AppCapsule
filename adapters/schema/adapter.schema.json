@@ -324,8 +324,7 @@
       "additionalProperties": false,
       "required": [
         "kind",
-        "value",
-        "severity"
+        "value"
       ],
       "properties": {
         "kind": {
@@ -338,6 +337,7 @@
         },
         "severity": {
           "type": "string",
+          "default": "warning",
           "enum": [
             "info",
             "warning",

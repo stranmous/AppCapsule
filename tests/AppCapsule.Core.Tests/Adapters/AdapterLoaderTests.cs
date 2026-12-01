@@ -477,6 +477,143 @@ public sealed class AdapterLoaderTests : IDisposable
             primitives);
     }
 
+    [Theory]
+    [InlineData("processesToClose: [null]")]
+    [InlineData("postRestoreNotes: [null]")]
+    [InlineData("channels:\n  win32:\n    detect:\n      paths: [null, \"%APPDATA%/foo\"]")]
+    [InlineData("items:\n  - id: files\n    type: file-glob\n    path: \"%APPDATA%/foo\"\n    include: [null]")]
+    [InlineData("items:\n  - id: cfg\n    type: json-subset\n    path: \"%APPDATA%/foo.json\"\n    excludeKeys: [null]")]
+    public void LoadFromYaml_NullElementInStringLists_ThrowsInvalidDataException(string fragment)
+    {
+        var yaml = $"""
+            schemaVersion: 1
+            id: null-list-entry
+            name: Null List Entry
+            category: utility
+            supportLevel: verified
+            {(fragment.StartsWith("items:", StringComparison.Ordinal) ? fragment : fragment + "\nitems:\n  - id: cfg\n    type: json-subset\n    path: \"%APPDATA%/foo.json\"")}
+            """;
+
+        Assert.Throws<InvalidDataException>(() => new AdapterLoader().LoadFromYaml(yaml, "null-list.yaml"));
+    }
+
+    [Fact]
+    public void Validate_RejectsBlankStringListElements_AndBlankOptionalStrings()
+    {
+        const string yaml = """
+            schemaVersion: 1
+            id: blank-strings
+            name: Blank Strings
+            version: "   "
+            category: utility
+            supportLevel: verified
+            processesToClose: ["app.exe", ""]
+            postRestoreNotes: ["   "]
+            channels:
+              win32:
+                rootOverride: "  "
+                detect:
+                  wingetId: " "
+                  paths: ["", "%APPDATA%/foo"]
+            items:
+              - id: files
+                type: file-glob
+                path: "%APPDATA%/foo"
+                include: [""]
+                exclude: [" "]
+              - id: json
+                type: json-subset
+                path: "%APPDATA%/foo.json"
+                includeKeys: [""]
+                excludeKeys: ["  "]
+              - id: ini
+                type: ini-section
+                path: "%APPDATA%/foo.ini"
+                excludeSections: [""]
+              - id: reg
+                type: registry-subtree
+                registryKey: "HKCU\\Software\\Foo"
+                excludeValues: [" "]
+              - id: sqlite
+                type: sqlite-kv
+                path: "%APPDATA%/state.vscdb"
+                table: "   "
+                includeKeyPrefixes: [""]
+                excludeKeyPrefixes: [" "]
+            compatibilityRules:
+              - kind: min-app-version
+                value: "1.0.0"
+                message: "  "
+            """;
+
+        var manifest = new AdapterLoader().LoadFromYaml(yaml, "blank-strings.yaml");
+        var result = AdapterValidator.Validate(manifest);
+
+        Assert.False(result.IsValid);
+        Assert.Contains(result.Errors, e => e.Contains("version", StringComparison.OrdinalIgnoreCase));
+        Assert.Contains(result.Errors, e => e.Contains("processesToClose", StringComparison.OrdinalIgnoreCase));
+        Assert.Contains(result.Errors, e => e.Contains("postRestoreNotes", StringComparison.OrdinalIgnoreCase));
+        Assert.Contains(result.Errors, e => e.Contains("rootOverride", StringComparison.OrdinalIgnoreCase));
+        Assert.Contains(result.Errors, e => e.Contains("wingetId", StringComparison.OrdinalIgnoreCase));
+        Assert.Contains(result.Errors, e => e.Contains("detect.paths", StringComparison.OrdinalIgnoreCase));
+        Assert.Contains(result.Errors, e => e.Contains("include", StringComparison.OrdinalIgnoreCase));
+        Assert.Contains(result.Errors, e => e.Contains("exclude", StringComparison.OrdinalIgnoreCase));
+        Assert.Contains(result.Errors, e => e.Contains("includeKeys", StringComparison.OrdinalIgnoreCase));
+        Assert.Contains(result.Errors, e => e.Contains("excludeKeys", StringComparison.OrdinalIgnoreCase));
+        Assert.Contains(result.Errors, e => e.Contains("excludeSections", StringComparison.OrdinalIgnoreCase));
+        Assert.Contains(result.Errors, e => e.Contains("excludeValues", StringComparison.OrdinalIgnoreCase));
+        Assert.Contains(result.Errors, e => e.Contains("table", StringComparison.OrdinalIgnoreCase));
+        Assert.Contains(result.Errors, e => e.Contains("includeKeyPrefixes", StringComparison.OrdinalIgnoreCase));
+        Assert.Contains(result.Errors, e => e.Contains("excludeKeyPrefixes", StringComparison.OrdinalIgnoreCase));
+        Assert.Contains(result.Errors, e => e.Contains("message", StringComparison.OrdinalIgnoreCase));
+
+        var directWithNull = new AdapterManifest
+        {
+            SchemaVersion = 1,
+            Id = "direct-null",
+            Name = "Direct Null",
+            Category = AdapterCategory.Utility,
+            SupportLevel = SupportLevel.Verified,
+            ProcessesToClose = [null!],
+            Items = [new AdapterItem { Id = "cfg", Type = PrimitiveType.JsonSubset, Path = "%APPDATA%/a.json" }]
+        };
+        var directResult = AdapterValidator.Validate(directWithNull);
+        Assert.False(directResult.IsValid);
+        Assert.Contains(directResult.Errors, e => e.Contains("processesToClose", StringComparison.OrdinalIgnoreCase));
+    }
+
+    [Fact]
+    public void CompatibilityRuleSeverity_WhenOmitted_DefaultsToWarningAndMatchesSchema()
+    {
+        const string yaml = """
+            schemaVersion: 1
+            id: compat-default
+            name: Compat Default
+            category: dev
+            supportLevel: verified
+            items:
+              - id: cfg
+                type: json-subset
+                path: "%APPDATA%/app/settings.json"
+            compatibilityRules:
+              - kind: min-app-version
+                value: "1.2.3"
+            """;
+
+        var manifest = new AdapterLoader().LoadFromYaml(yaml, "compat-default.yaml");
+        var rule = Assert.Single(manifest.CompatibilityRules);
+        Assert.Equal(CompatibilitySeverity.Warning, rule.Severity);
+        Assert.True(AdapterValidator.Validate(manifest).IsValid);
+
+        var schemaPath = FindSchemaPath();
+        using var doc = System.Text.Json.JsonDocument.Parse(File.ReadAllText(schemaPath));
+        var compatRule = doc.RootElement.GetProperty("$defs").GetProperty("compatibilityRule");
+        var required = compatRule.GetProperty("required").EnumerateArray().Select(static e => e.GetString()).ToList();
+
+        Assert.DoesNotContain("severity", required);
+        Assert.Equal("warning", compatRule.GetProperty("properties").GetProperty("severity").GetProperty("default").GetString());
+    }
+
     private static string FindSchemaPath()
     {
         var dir = new DirectoryInfo(AppContext.BaseDirectory);
