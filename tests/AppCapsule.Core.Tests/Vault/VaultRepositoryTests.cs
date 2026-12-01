@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.IO.Compression;
 using System.Security.Cryptography;
 using AppCapsule.Core.Vault;
@@ -282,6 +283,8 @@ public sealed class VaultRepositoryTests : IDisposable
             {
                 Hostname = "NEW-HOST",
                 WindowsVersion = "10.0.26300.9999",
+                Username = "WaqasAdmin",
+                IsOfflineSource = true,
                 FirstSeenUtc = firstSeen.AddDays(5)
             },
             ct);
@@ -297,13 +300,156 @@ public sealed class VaultRepositoryTests : IDisposable
         await repo.UpsertProfileAsync(profile, ["obs-studio", "equalizer-apo"], ct);
         Assert.Equal(["equalizer-apo", "obs-studio"], await repo.GetProfileAdaptersAsync("Creator Studio", ct));
 
+        var updatedProfileUtc = firstSeen.AddHours(2);
         await repo.UpsertProfileAsync(
-            profile with { Description = "Updated creator tools", UpdatedUtc = firstSeen.AddHours(2) },
+            profile with
+            {
+                Name = "Creator Studio Pro",
+                Description = "Updated creator tools",
+                CreatedUtc = firstSeen.AddDays(10),
+                UpdatedUtc = updatedProfileUtc
+            },
             ["vscode", "obs-studio", "vscode"],
             ct);
 
-        Assert.Equal(["obs-studio", "vscode"], await repo.GetProfileAdaptersAsync("Creator Studio", ct));
+        Assert.Equal(["obs-studio", "vscode"], await repo.GetProfileAdaptersAsync("Creator Studio Pro", ct));
+        Assert.Empty(await repo.GetProfileAdaptersAsync("Creator Studio", ct));
         Assert.Empty(await repo.GetProfileAdaptersAsync("DoesNotExist", ct));
+
+        await using var conn = new SqliteConnection($"Data Source={paths.CatalogDbPath}");
+        await conn.OpenAsync(ct);
+
+        await using (var machineCmd = conn.CreateCommand())
+        {
+            machineCmd.CommandText = """
+                SELECT hostname, windows_version, username, is_offline_source, first_seen_utc
+                FROM machines
+                WHERE machine_id = @id;
+                """;
+            machineCmd.Parameters.AddWithValue("@id", machine.MachineId);
+            await using var reader = await machineCmd.ExecuteReaderAsync(ct);
+            Assert.True(await reader.ReadAsync(ct));
+            Assert.Equal("NEW-HOST", reader.GetString(0));
+            Assert.Equal("10.0.26300.9999", reader.GetString(1));
+            Assert.Equal("WaqasAdmin", reader.GetString(2));
+            Assert.Equal(1, reader.GetInt64(3));
+            Assert.Equal(firstSeen, DateTimeOffset.Parse(reader.GetString(4), CultureInfo.InvariantCulture));
+        }
+
+        await using (var profileCmd = conn.CreateCommand())
+        {
+            profileCmd.CommandText = """
+                SELECT name, description, created_utc, updated_utc
+                FROM profiles
+                WHERE profile_id = @id;
+                """;
+            profileCmd.Parameters.AddWithValue("@id", profile.ProfileId);
+            await using var reader = await profileCmd.ExecuteReaderAsync(ct);
+            Assert.True(await reader.ReadAsync(ct));
+            Assert.Equal("Creator Studio Pro", reader.GetString(0));
+            Assert.Equal("Updated creator tools", reader.GetString(1));
+            Assert.Equal(firstSeen, DateTimeOffset.Parse(reader.GetString(2), CultureInfo.InvariantCulture));
+            Assert.Equal(updatedProfileUtc, DateTimeOffset.Parse(reader.GetString(3), CultureInfo.InvariantCulture));
+        }
+    }
+
+    [Fact]
+    public async Task UpsertBlobAsync_And_SaveSnapshotWithBlobs_PersistsIsDpapiProtectedWithoutDoubleCountingRefCount()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var paths = new VaultPaths(Path.Combine(_tempRoot, "vault-dpapi-blobs"));
+        var blobStore = new BlobStore(paths);
+        var repo = new VaultRepository(paths);
+        await repo.InitializeAsync(ct);
+
+        var machine = CreateMachine("mach-dpapi");
+        await repo.UpsertMachineAsync(machine, ct);
+
+        // Path 1: UpsertBlobAsync followed by 5-arg SaveSnapshotAsync + second SaveSnapshotAsync
+        var keyPayloadA = "dpapi-protected-key-a"u8.ToArray();
+        var blobA = await blobStore.PutAsync(keyPayloadA, isDpapiProtected: true, ct: ct);
+        await repo.UpsertBlobAsync(blobA, ct);
+
+        var initialMetaA = await repo.GetBlobMetadataAsync(blobA.Sha256, ct);
+        Assert.NotNull(initialMetaA);
+        Assert.True(initialMetaA.IsDpapiProtected);
+        Assert.Equal(0, initialMetaA.RefCount);
+        Assert.Equal(blobA.CompressedSizeBytes, initialMetaA.CompressedSizeBytes);
+
+        var t0 = new DateTimeOffset(2026, 12, 1, 11, 0, 0, TimeSpan.Zero);
+        var snapA1 = new SnapshotRecord
+        {
+            SnapshotId = "snap-dpapi-a1",
+            MachineId = machine.MachineId,
+            Kind = SnapshotKind.Manual,
+            CreatedUtc = t0,
+            TotalRawBytes = keyPayloadA.Length,
+            TotalStoredBytes = blobA.CompressedSizeBytes
+        };
+        var entryA = new SnapshotEntryRecord
+        {
+            SnapshotId = snapA1.SnapshotId,
+            AdapterId = "system-ssh-safe",
+            ItemId = "id-ed25519",
+            LogicalPath = "{{USERPROFILE}}/.ssh/id_ed25519",
+            EntryKind = EntryKind.File,
+            RawSha256 = blobA.Sha256,
+            NormalizedSha256 = blobA.Sha256,
+            RawSizeBytes = keyPayloadA.Length
+        };
+
+        await repo.SaveSnapshotAsync(snapA1, [], [entryA], [], ct);
+        var afterFirstSnapA = await repo.GetBlobMetadataAsync(blobA.Sha256, ct);
+        Assert.NotNull(afterFirstSnapA);
+        Assert.True(afterFirstSnapA.IsDpapiProtected);
+        Assert.Equal(1, afterFirstSnapA.RefCount);
+
+        await repo.SaveSnapshotAsync(snapA1 with { SnapshotId = "snap-dpapi-a2", CreatedUtc = t0.AddMinutes(1) }, [], [entryA], [], ct);
+        var afterSecondSnapA = await repo.GetBlobMetadataAsync(blobA.Sha256, ct);
+        Assert.NotNull(afterSecondSnapA);
+        Assert.True(afterSecondSnapA.IsDpapiProtected);
+        Assert.Equal(2, afterSecondSnapA.RefCount);
+
+        // Path 2: Atomic 6-arg SaveSnapshotAsync(..., blobs, ct) followed by 5-arg SaveSnapshotAsync
+        var keyPayloadB = "dpapi-protected-key-b"u8.ToArray();
+        var blobB = await blobStore.PutAsync(keyPayloadB, isDpapiProtected: true, ct: ct);
+        var snapB1 = new SnapshotRecord
+        {
+            SnapshotId = "snap-dpapi-b1",
+            MachineId = machine.MachineId,
+            Kind = SnapshotKind.Rescue,
+            CreatedUtc = t0.AddMinutes(2),
+            TotalRawBytes = keyPayloadB.Length,
+            TotalStoredBytes = blobB.CompressedSizeBytes
+        };
+        var entryB = entryA with
+        {
+            SnapshotId = snapB1.SnapshotId,
+            LogicalPath = "{{USERPROFILE}}/.ssh/id_rsa",
+            RawSha256 = blobB.Sha256,
+            NormalizedSha256 = blobB.Sha256,
+            RawSizeBytes = keyPayloadB.Length
+        };
+
+        await repo.SaveSnapshotAsync(snapB1, [], [entryB], [], [blobB], ct);
+        var afterFirstSnapB = await repo.GetBlobMetadataAsync(blobB.Sha256, ct);
+        Assert.NotNull(afterFirstSnapB);
+        Assert.True(afterFirstSnapB.IsDpapiProtected);
+        Assert.Equal(1, afterFirstSnapB.RefCount);
+
+        // Subsequent 5-arg save referencing same blob must not clobber is_dpapi_protected back to 0.
+        await repo.SaveSnapshotAsync(snapB1 with { SnapshotId = "snap-dpapi-b2", CreatedUtc = t0.AddMinutes(3) }, [], [entryB], [], ct);
+        var afterSecondSnapB = await repo.GetBlobMetadataAsync(blobB.Sha256, ct);
+        Assert.NotNull(afterSecondSnapB);
+        Assert.True(afterSecondSnapB.IsDpapiProtected);
+        Assert.Equal(2, afterSecondSnapB.RefCount);
+
+        // Non-DPAPI UpsertBlobAsync must not downgrade an existing DPAPI-protected blob.
+        await repo.UpsertBlobAsync(blobB with { IsDpapiProtected = false }, ct);
+        var afterNonDpapiUpsert = await repo.GetBlobMetadataAsync(blobB.Sha256, ct);
+        Assert.NotNull(afterNonDpapiUpsert);
+        Assert.True(afterNonDpapiUpsert.IsDpapiProtected);
+        Assert.Equal(2, afterNonDpapiUpsert.RefCount);
     }
 
     [Fact]

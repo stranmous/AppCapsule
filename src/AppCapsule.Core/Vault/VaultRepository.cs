@@ -166,11 +166,24 @@ public sealed class VaultRepository
     /// <summary>
     /// Atomically persists a snapshot, its adapter results, blob ref-counts, entries, and volume aliases.
     /// </summary>
+    public Task SaveSnapshotAsync(
+        SnapshotRecord snapshot,
+        IReadOnlyList<SnapshotAdapterRecord> adapters,
+        IReadOnlyList<SnapshotEntryRecord> entries,
+        IReadOnlyList<VolumeAliasRecord> volumes,
+        CancellationToken ct = default) =>
+        SaveSnapshotAsync(snapshot, adapters, entries, volumes, blobs: null, ct);
+
+    /// <summary>
+    /// Atomically persists a snapshot, its adapter results, optional blob metadata (including DPAPI flags),
+    /// blob ref-counts, entries, and volume aliases.
+    /// </summary>
     public async Task SaveSnapshotAsync(
         SnapshotRecord snapshot,
         IReadOnlyList<SnapshotAdapterRecord> adapters,
         IReadOnlyList<SnapshotEntryRecord> entries,
         IReadOnlyList<VolumeAliasRecord> volumes,
+        IReadOnlyList<BlobRecord>? blobs,
         CancellationToken ct = default)
     {
         ArgumentNullException.ThrowIfNull(snapshot);
@@ -183,15 +196,50 @@ public sealed class VaultRepository
         ArgumentOutOfRangeException.ThrowIfNegative(snapshot.TotalRawBytes);
         ArgumentOutOfRangeException.ThrowIfNegative(snapshot.TotalStoredBytes);
 
+        var blobsBySha = BuildBlobLookup(blobs);
+
         await using var connection = await OpenConnectionAsync(ct).ConfigureAwait(false);
         await using var transaction = (SqliteTransaction)await connection.BeginTransactionAsync(ct).ConfigureAwait(false);
 
         await InsertSnapshotRowAsync(connection, transaction, snapshot, ct).ConfigureAwait(false);
         await InsertSnapshotAdaptersAsync(connection, transaction, snapshot.SnapshotId, adapters, ct).ConfigureAwait(false);
-        await InsertBlobsAndEntriesAsync(connection, transaction, snapshot, entries, ct).ConfigureAwait(false);
+        await InsertBlobsAndEntriesAsync(connection, transaction, snapshot, entries, blobsBySha, ct).ConfigureAwait(false);
         await UpsertVolumeAliasesAsync(connection, transaction, volumes, ct).ConfigureAwait(false);
 
         await transaction.CommitAsync(ct).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Inserts or updates blob catalog metadata (including <c>is_dpapi_protected</c>) without altering <c>ref_count</c>
+    /// on existing rows. New rows start with <c>ref_count = 0</c> until referenced by saved snapshot entries.
+    /// </summary>
+    public async Task UpsertBlobAsync(BlobRecord blob, CancellationToken ct = default)
+    {
+        var normalizedSha = ValidateBlobRecord(blob, nameof(blob));
+
+        await using var connection = await OpenConnectionAsync(ct).ConfigureAwait(false);
+        await using var cmd = connection.CreateCommand();
+        cmd.CommandText = """
+            INSERT INTO blobs (sha256, compressed_size_bytes, raw_size_bytes, compression, is_dpapi_protected, ref_count, created_utc)
+            VALUES (@sha256, @compressed_size_bytes, @raw_size_bytes, @compression, @is_dpapi_protected, 0, @created_utc)
+            ON CONFLICT(sha256) DO UPDATE SET
+                compressed_size_bytes = CASE
+                    WHEN excluded.compressed_size_bytes > 0 THEN excluded.compressed_size_bytes
+                    ELSE blobs.compressed_size_bytes
+                END,
+                raw_size_bytes = excluded.raw_size_bytes,
+                compression = excluded.compression,
+                is_dpapi_protected = MAX(blobs.is_dpapi_protected, excluded.is_dpapi_protected);
+            """;
+
+        cmd.Parameters.AddWithValue("@sha256", normalizedSha);
+        cmd.Parameters.AddWithValue("@compressed_size_bytes", blob.CompressedSizeBytes);
+        cmd.Parameters.AddWithValue("@raw_size_bytes", blob.RawSizeBytes);
+        cmd.Parameters.AddWithValue("@compression", blob.Compression);
+        cmd.Parameters.AddWithValue("@is_dpapi_protected", blob.IsDpapiProtected ? 1 : 0);
+        cmd.Parameters.AddWithValue("@created_utc", VaultValueCodec.FormatUtc(blob.CreatedUtc));
+
+        await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
     }
 
     /// <summary>
@@ -461,6 +509,7 @@ public sealed class VaultRepository
         SqliteTransaction transaction,
         SnapshotRecord snapshot,
         IReadOnlyList<SnapshotEntryRecord> entries,
+        Dictionary<string, BlobRecord>? blobsBySha,
         CancellationToken ct)
     {
         if (entries.Count == 0)
@@ -472,20 +521,23 @@ public sealed class VaultRepository
         blobCmd.Transaction = transaction;
         blobCmd.CommandText = """
             INSERT INTO blobs (sha256, compressed_size_bytes, raw_size_bytes, compression, is_dpapi_protected, ref_count, created_utc)
-            VALUES (@sha256, @compressed_size_bytes, @raw_size_bytes, 'brotli', 0, 1, @created_utc)
+            VALUES (@sha256, @compressed_size_bytes, @raw_size_bytes, @compression, @is_dpapi_protected, 1, @created_utc)
             ON CONFLICT(sha256) DO UPDATE SET
                 compressed_size_bytes = CASE
                     WHEN excluded.compressed_size_bytes > 0 THEN excluded.compressed_size_bytes
                     ELSE blobs.compressed_size_bytes
                 END,
+                is_dpapi_protected = MAX(blobs.is_dpapi_protected, excluded.is_dpapi_protected),
                 ref_count = blobs.ref_count + 1;
             """;
 
         var blobShaParam = blobCmd.Parameters.Add("@sha256", SqliteType.Text);
         var blobCompressedParam = blobCmd.Parameters.Add("@compressed_size_bytes", SqliteType.Integer);
         var blobRawParam = blobCmd.Parameters.Add("@raw_size_bytes", SqliteType.Integer);
+        var blobCompressionParam = blobCmd.Parameters.Add("@compression", SqliteType.Text);
+        var blobDpapiParam = blobCmd.Parameters.Add("@is_dpapi_protected", SqliteType.Integer);
         var blobCreatedParam = blobCmd.Parameters.Add("@created_utc", SqliteType.Text);
-        blobCreatedParam.Value = VaultValueCodec.FormatUtc(snapshot.CreatedUtc);
+        var defaultCreatedUtc = VaultValueCodec.FormatUtc(snapshot.CreatedUtc);
 
         await using var entryCmd = connection.CreateCommand();
         entryCmd.Transaction = transaction;
@@ -523,12 +575,29 @@ public sealed class VaultRepository
 
             var rawSha = VaultValueCodec.NormalizeAndValidateSha256(entry.RawSha256, nameof(entries));
             var normalizedSha = VaultValueCodec.NormalizeAndValidateSha256(entry.NormalizedSha256, nameof(entries));
-            var blobPath = _paths.GetBlobFilePath(rawSha);
-            var compressedSize = File.Exists(blobPath) ? new FileInfo(blobPath).Length : 0L;
+
+            BlobRecord? blobMeta = null;
+            blobsBySha?.TryGetValue(rawSha, out blobMeta);
+
+            long compressedSize;
+            if (blobMeta is { CompressedSizeBytes: > 0 })
+            {
+                compressedSize = blobMeta.CompressedSizeBytes;
+            }
+            else
+            {
+                var blobPath = _paths.GetBlobFilePath(rawSha);
+                compressedSize = File.Exists(blobPath) ? new FileInfo(blobPath).Length : 0L;
+            }
 
             blobShaParam.Value = rawSha;
             blobCompressedParam.Value = compressedSize;
             blobRawParam.Value = entry.RawSizeBytes;
+            blobCompressionParam.Value = blobMeta?.Compression ?? "brotli";
+            blobDpapiParam.Value = blobMeta is { IsDpapiProtected: true } ? 1 : 0;
+            blobCreatedParam.Value = blobMeta is not null
+                ? VaultValueCodec.FormatUtc(blobMeta.CreatedUtc)
+                : defaultCreatedUtc;
             await blobCmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
 
             entryAdapterParam.Value = entry.AdapterId;
@@ -545,6 +614,46 @@ public sealed class VaultRepository
 
             await entryCmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
         }
+    }
+
+    private static Dictionary<string, BlobRecord>? BuildBlobLookup(IReadOnlyList<BlobRecord>? blobs)
+    {
+        if (blobs is null || blobs.Count == 0)
+        {
+            return null;
+        }
+
+        var map = new Dictionary<string, BlobRecord>(blobs.Count, StringComparer.Ordinal);
+        foreach (var blob in blobs)
+        {
+            var normalizedSha = ValidateBlobRecord(blob, nameof(blobs));
+            if (map.TryGetValue(normalizedSha, out var existing))
+            {
+                map[normalizedSha] = existing with
+                {
+                    IsDpapiProtected = existing.IsDpapiProtected || blob.IsDpapiProtected,
+                    CompressedSizeBytes = blob.CompressedSizeBytes > 0
+                        ? blob.CompressedSizeBytes
+                        : existing.CompressedSizeBytes
+                };
+            }
+            else
+            {
+                map[normalizedSha] = blob;
+            }
+        }
+
+        return map;
+    }
+
+    private static string ValidateBlobRecord(BlobRecord blob, string paramName)
+    {
+        ArgumentNullException.ThrowIfNull(blob, paramName);
+        var normalizedSha = VaultValueCodec.NormalizeAndValidateSha256(blob.Sha256, paramName);
+        ArgumentOutOfRangeException.ThrowIfNegative(blob.CompressedSizeBytes);
+        ArgumentOutOfRangeException.ThrowIfNegative(blob.RawSizeBytes);
+        ArgumentException.ThrowIfNullOrWhiteSpace(blob.Compression);
+        return normalizedSha;
     }
 
     private static async Task UpsertVolumeAliasesAsync(
