@@ -1,0 +1,989 @@
+using System.Text;
+using System.Text.Json;
+using System.Xml.Linq;
+using AppCapsule.Core.Adapters;
+using AppCapsule.Core.Diff;
+using AppCapsule.Core.Paths;
+using AppCapsule.Core.Primitives;
+using AppCapsule.Core.Security;
+using AppCapsule.Core.Sources;
+using AppCapsule.Core.Vault;
+using Microsoft.Data.Sqlite;
+
+namespace AppCapsule.Core.Tests.Primitives;
+
+public sealed class PrimitivesTests : IDisposable
+{
+    private readonly string _tempRoot = Path.Combine(
+        Path.GetTempPath(),
+        $"AppCapsule_PrimitivesTests_{Guid.NewGuid():N}");
+
+    public PrimitivesTests()
+    {
+        Directory.CreateDirectory(_tempRoot);
+    }
+
+    public void Dispose()
+    {
+        SqliteConnection.ClearAllPools();
+        if (Directory.Exists(_tempRoot))
+        {
+            Directory.Delete(_tempRoot, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task FileGlobPrimitive_RejectsFileOver50MiB_UnlessAllowLargeAssetsTrue()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        Assert.Equal(52_428_800L, FileGlobPrimitive.MaxDefaultFileBytes);
+
+        var source = new InMemoryCaptureSource();
+        source.AddVirtualSizedFile(@"C:\Source\AppData\Roaming\BigApp\small.json", "{\"ok\":true}"u8.ToArray(), 11);
+        source.AddVirtualSizedFile(@"C:\Source\AppData\Roaming\BigApp\huge.bin", [1, 2, 3, 4], FileGlobPrimitive.MaxDefaultFileBytes + 1);
+
+        var manifest = CreateManifest("big-app");
+        var primitive = new FileGlobPrimitive();
+        var tokenization = source.BuildTokenizationContext();
+
+        var cappedItem = new AdapterItem
+        {
+            Id = "assets-capped",
+            Type = PrimitiveType.FileGlob,
+            Path = "%APPDATA%/BigApp",
+            Include = ["**/*"],
+            AllowLargeAssets = false
+        };
+
+        var cappedResult = await primitive.CaptureAsync(manifest, cappedItem, source, tokenization, ct);
+        Assert.True(cappedResult.IsPartial);
+        Assert.Single(cappedResult.Warnings);
+        Assert.Contains("50 MiB", cappedResult.Warnings[0], StringComparison.OrdinalIgnoreCase);
+        var onlySmall = Assert.Single(cappedResult.Payloads);
+        Assert.EndsWith("/small.json", onlySmall.LogicalPath, StringComparison.Ordinal);
+
+        // Now verify allowLargeAssets: true captures the oversized file without warning.
+        var realLargeFile = Path.Combine(_tempRoot, "large-50mib.bin");
+        await using (var fs = new FileStream(realLargeFile, FileMode.Create, FileAccess.Write, FileShare.None))
+        {
+            fs.SetLength(FileGlobPrimitive.MaxDefaultFileBytes + 1);
+        }
+
+        var largeSource = new InMemoryCaptureSource();
+        largeSource.AddDiskBackedFile(@"C:\Source\AppData\Roaming\BigApp\huge.bin", realLargeFile);
+
+        var allowedItem = cappedItem with { Id = "assets-allowed", AllowLargeAssets = true };
+        var allowedResult = await primitive.CaptureAsync(manifest, allowedItem, largeSource, largeSource.BuildTokenizationContext(), ct);
+        Assert.False(allowedResult.IsPartial);
+        Assert.Empty(allowedResult.Warnings);
+        var largePayload = Assert.Single(allowedResult.Payloads);
+        Assert.Equal(FileGlobPrimitive.MaxDefaultFileBytes + 1, largePayload.ContentBytes.LongLength);
+    }
+
+    [Fact]
+    public async Task FileGlobPrimitive_AppliesExcludeGlobs_ScrubsSecrets_AndRewritesPathsOnRestore()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var source = new InMemoryCaptureSource();
+        source.AddTextFile(
+            @"C:\Source\AppData\Roaming\ObsApp\scenes\main.json",
+            """
+            {
+              "scenePath": "C:\\Source\\AppData\\Roaming\\ObsApp\\media.png",
+              "api_key": "sk-live-secret"
+            }
+            """);
+        source.AddTextFile(
+            @"C:\Source\AppData\Roaming\ObsApp\profiles\service.json",
+            """{"key": "live-stream-key"}""");
+
+        var manifest = CreateManifest("obs-app");
+        var item = new AdapterItem
+        {
+            Id = "configs",
+            Type = PrimitiveType.FileGlob,
+            Path = "%APPDATA%/ObsApp",
+            Include = ["**/*"],
+            Exclude = ["**/service.json"],
+            RewritePaths = true
+        };
+
+        var primitive = new FileGlobPrimitive();
+        var capture = await primitive.CaptureAsync(manifest, item, source, source.BuildTokenizationContext(), ct);
+
+        var payload = Assert.Single(capture.Payloads);
+        Assert.True(payload.ContainsSecretsScrubbed);
+        Assert.NotEmpty(capture.Checklist);
+        var capturedText = Encoding.UTF8.GetString(payload.ContentBytes);
+        Assert.Contains("{{APPDATA}}", capturedText, StringComparison.Ordinal);
+        Assert.Contains(SecretScanner.ScrubSentinel, capturedText, StringComparison.Ordinal);
+        Assert.DoesNotContain("sk-live-secret", capturedText, StringComparison.Ordinal);
+
+        var target = new InMemoryCaptureSource(
+            userProfile: @"C:\Target\Users\Bob",
+            appData: @"C:\Target\AppData\Roaming",
+            localAppData: @"C:\Target\AppData\Local");
+        var stage = await primitive.StageRestoreAsync(
+            manifest,
+            item,
+            capture.Payloads,
+            target,
+            new Dictionary<string, string>(),
+            ct);
+
+        var write = Assert.Single(stage.FileWrites);
+        Assert.Equal(@"C:\Target\AppData\Roaming\ObsApp\scenes\main.json", write.TargetPath);
+        Assert.Equal(RestoreMode.Replace, write.Mode);
+        var restoredText = Encoding.UTF8.GetString(write.ContentBytes);
+        Assert.Contains(@"C:\\Target\\AppData\\Roaming\\ObsApp\\media.png", restoredText, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task SqliteKvPrimitive_MergeRestore_ProducesTargetedUpsertInstructionsAndPreservesLocalRows()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var sourceDbPath = Path.Combine(_tempRoot, "source-state.vscdb");
+        var targetDbPath = Path.Combine(_tempRoot, "target-state.vscdb");
+
+        CreateKvDatabase(sourceDbPath, new Dictionary<string, string>
+        {
+            ["workbench.colorTheme"] = "\"Default Dark+\"",
+            ["workbench.iconTheme"] = "\"vs-seti\"",
+            ["history.recentlyOpened"] = "[\"C:/secret/project\"]",
+            ["github.oauth_token"] = "gho_supersecret"
+        });
+
+        CreateKvDatabase(targetDbPath, new Dictionary<string, string>
+        {
+            ["workbench.colorTheme"] = "\"Default Light+\"",
+            ["local.machineGuid"] = "\"machine-specific-keep-me\"",
+            ["github.oauth_token"] = "gho_target_live_secret"
+        });
+
+        var source = new InMemoryCaptureSource();
+        source.AddSqliteDb(@"C:\Source\AppData\Roaming\Code\User\globalStorage\state.vscdb", File.ReadAllBytes(sourceDbPath));
+
+        var manifest = CreateManifest("vscode");
+        var item = new AdapterItem
+        {
+            Id = "state-db",
+            Type = PrimitiveType.SqliteKv,
+            Path = "%APPDATA%/Code/User/globalStorage/state.vscdb",
+            Table = "ItemTable",
+            IncludeKeyPrefixes = ["workbench.", "github."],
+            ExcludeKeyPrefixes = ["history."]
+        };
+
+        var primitive = new SqliteKvPrimitive();
+        var capture = await primitive.CaptureAsync(manifest, item, source, source.BuildTokenizationContext(), ct);
+
+        var payload = Assert.Single(capture.Payloads);
+        Assert.Equal(EntryKind.File, payload.EntryKind);
+        Assert.Equal(SemanticFormat.SqliteKv, payload.SemanticFormat);
+        Assert.True(payload.ContainsSecretsScrubbed);
+
+        var capturedJson = Encoding.UTF8.GetString(payload.ContentBytes);
+        Assert.Contains("workbench.colorTheme", capturedJson, StringComparison.Ordinal);
+        Assert.Contains("workbench.iconTheme", capturedJson, StringComparison.Ordinal);
+        Assert.DoesNotContain("history.recentlyOpened", capturedJson, StringComparison.Ordinal);
+        Assert.DoesNotContain("gho_supersecret", capturedJson, StringComparison.Ordinal);
+
+        var target = new InMemoryCaptureSource(
+            userProfile: @"C:\Target\Users\Bob",
+            appData: @"C:\Target\AppData\Roaming",
+            localAppData: @"C:\Target\AppData\Local");
+
+        var stage = await primitive.StageRestoreAsync(
+            manifest,
+            item,
+            capture.Payloads,
+            target,
+            new Dictionary<string, string>(),
+            ct);
+
+        Assert.Empty(stage.FileWrites);
+        var batch = Assert.Single(stage.SqliteUpserts);
+        Assert.Equal(@"C:\Target\AppData\Roaming\Code\User\globalStorage\state.vscdb", batch.DatabasePath);
+        Assert.Equal("ItemTable", batch.TableName);
+        Assert.Equal(RestoreMode.Merge, batch.Mode);
+        Assert.Equal("\"Default Dark+\"", batch.Entries["workbench.colorTheme"]);
+        Assert.Equal("\"vs-seti\"", batch.Entries["workbench.iconTheme"]);
+        Assert.False(batch.Entries.ContainsKey("github.oauth_token"));
+
+        // Apply the staged upsert batch to the real target SQLite DB and verify local rows + secrets survive.
+        ApplySqliteUpsertBatch(targetDbPath, batch);
+        var targetRows = ReadKvDatabase(targetDbPath);
+        Assert.Equal("\"Default Dark+\"", targetRows["workbench.colorTheme"]);
+        Assert.Equal("\"vs-seti\"", targetRows["workbench.iconTheme"]);
+        Assert.Equal("\"machine-specific-keep-me\"", targetRows["local.machineGuid"]);
+        Assert.Equal("gho_target_live_secret", targetRows["github.oauth_token"]);
+    }
+
+    [Fact]
+    public async Task IniSectionPrimitive_MergeRestore_PreservesCommentsAndUncapturedSections()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var source = new InMemoryCaptureSource();
+        source.AddTextFile(
+            @"C:\Source\AppData\Roaming\ObsStudio\global.ini",
+            """
+            [General]
+            Name=StudioProfile
+            LastVersion=30.0.0
+            [Video]
+            BaseCX=1920
+            [RecentFiles]
+            File1=C:\temp\clip.mp4
+            [Auth]
+            oauth=ya29.source-secret
+            """);
+
+        var manifest = CreateManifest("obs-studio");
+        var item = new AdapterItem
+        {
+            Id = "global-ini",
+            Type = PrimitiveType.IniSection,
+            Path = "%APPDATA%/ObsStudio/global.ini",
+            ExcludeSections = ["RecentFiles"],
+            ExcludeKeys = ["General/LastVersion"]
+        };
+
+        var primitive = new IniSectionPrimitive();
+        var capture = await primitive.CaptureAsync(manifest, item, source, source.BuildTokenizationContext(), ct);
+
+        var payload = Assert.Single(capture.Payloads);
+        Assert.Equal(SemanticFormat.Ini, payload.SemanticFormat);
+        Assert.True(payload.ContainsSecretsScrubbed);
+        var capturedIni = Encoding.UTF8.GetString(payload.ContentBytes);
+        Assert.DoesNotContain("RecentFiles", capturedIni, StringComparison.Ordinal);
+        Assert.DoesNotContain("LastVersion", capturedIni, StringComparison.Ordinal);
+        Assert.DoesNotContain("ya29.source-secret", capturedIni, StringComparison.Ordinal);
+
+        var target = new InMemoryCaptureSource(
+            userProfile: @"C:\Target\Users\Bob",
+            appData: @"C:\Target\AppData\Roaming",
+            localAppData: @"C:\Target\AppData\Local");
+        target.AddTextFile(
+            @"C:\Target\AppData\Roaming\ObsStudio\global.ini",
+            """
+            ; User header comment
+            [General]
+            Name=OldProfile
+            LastVersion=31.0.0
+            # Keep local key inside General
+            CustomFlag=true
+
+            [LocalMachineOnly]
+            MonitorId=DISPLAY1
+
+            [Auth]
+            oauth=live-target-oauth
+            """);
+
+        var stage = await primitive.StageRestoreAsync(
+            manifest,
+            item,
+            capture.Payloads,
+            target,
+            new Dictionary<string, string>(),
+            ct);
+
+        var write = Assert.Single(stage.FileWrites);
+        var mergedIni = Encoding.UTF8.GetString(write.ContentBytes);
+
+        Assert.Contains("; User header comment", mergedIni, StringComparison.Ordinal);
+        Assert.Contains("# Keep local key inside General", mergedIni, StringComparison.Ordinal);
+        Assert.Contains("Name=StudioProfile", mergedIni, StringComparison.Ordinal);
+        Assert.Contains("LastVersion=31.0.0", mergedIni, StringComparison.Ordinal);
+        Assert.Contains("CustomFlag=true", mergedIni, StringComparison.Ordinal);
+        Assert.Contains("[LocalMachineOnly]", mergedIni, StringComparison.Ordinal);
+        Assert.Contains("MonitorId=DISPLAY1", mergedIni, StringComparison.Ordinal);
+        Assert.Contains("[Video]", mergedIni, StringComparison.Ordinal);
+        Assert.Contains("BaseCX=1920", mergedIni, StringComparison.Ordinal);
+        Assert.Contains("oauth=live-target-oauth", mergedIni, StringComparison.Ordinal);
+        Assert.DoesNotContain(SecretScanner.ScrubSentinel, mergedIni, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task XmlXPathPrimitive_MergeRestore_UpdatesMatchedNodesWithoutWipingSiblings()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var source = new InMemoryCaptureSource();
+        source.AddTextFile(
+            @"C:\Source\AppData\Roaming\Notepad++\config.xml",
+            """
+            <?xml version="1.0" encoding="utf-8"?>
+            <NotepadPlus>
+              <GUIConfigs>
+                <GUIConfig name="DarkMode" enable="yes" colorTone="2" />
+                <GUIConfig name="ScintillaPrimaryView" lineNumberMargin="show" />
+                <GUIConfig name="AppPosition" x="10" y="20" />
+              </GUIConfigs>
+              <History nbMaxFile="10">
+                <File filename="C:\source-only.txt" />
+              </History>
+            </NotepadPlus>
+            """);
+
+        var manifest = CreateManifest("notepadplusplus");
+        var item = new AdapterItem
+        {
+            Id = "gui-config",
+            Type = PrimitiveType.XmlXPath,
+            Path = "%APPDATA%/Notepad++/config.xml",
+            XPaths =
+            [
+                "/NotepadPlus/GUIConfigs/GUIConfig[@name='DarkMode']",
+                "/NotepadPlus/GUIConfigs/GUIConfig[@name='ScintillaPrimaryView']"
+            ]
+        };
+
+        var primitive = new XmlXPathPrimitive();
+        var capture = await primitive.CaptureAsync(manifest, item, source, source.BuildTokenizationContext(), ct);
+
+        var payload = Assert.Single(capture.Payloads);
+        Assert.Equal(SemanticFormat.Xml, payload.SemanticFormat);
+        var capturedXml = Encoding.UTF8.GetString(payload.ContentBytes);
+        Assert.Contains("DarkMode", capturedXml, StringComparison.Ordinal);
+        Assert.Contains("ScintillaPrimaryView", capturedXml, StringComparison.Ordinal);
+        Assert.DoesNotContain("AppPosition", capturedXml, StringComparison.Ordinal);
+        Assert.DoesNotContain("source-only.txt", capturedXml, StringComparison.Ordinal);
+
+        var target = new InMemoryCaptureSource(
+            userProfile: @"C:\Target\Users\Bob",
+            appData: @"C:\Target\AppData\Roaming",
+            localAppData: @"C:\Target\AppData\Local");
+        target.AddTextFile(
+            @"C:\Target\AppData\Roaming\Notepad++\config.xml",
+            """
+            <?xml version="1.0" encoding="utf-8"?>
+            <NotepadPlus>
+              <!-- Target comment -->
+              <GUIConfigs>
+                <GUIConfig name="DarkMode" enable="no" colorTone="0" />
+                <GUIConfig name="AppPosition" x="400" y="300" />
+              </GUIConfigs>
+              <History nbMaxFile="5">
+                <File filename="C:\target-local.txt" />
+              </History>
+            </NotepadPlus>
+            """);
+
+        var stage = await primitive.StageRestoreAsync(
+            manifest,
+            item,
+            capture.Payloads,
+            target,
+            new Dictionary<string, string>(),
+            ct);
+
+        var write = Assert.Single(stage.FileWrites);
+        var mergedXml = Encoding.UTF8.GetString(write.ContentBytes);
+        Assert.Contains("<!-- Target comment -->", mergedXml, StringComparison.Ordinal);
+
+        var doc = XDocument.Parse(mergedXml);
+        var guiConfigs = doc.Root!.Element("GUIConfigs")!.Elements("GUIConfig").ToList();
+        var darkMode = Assert.Single(guiConfigs, e => e.Attribute("name")?.Value == "DarkMode");
+        Assert.Equal("yes", darkMode.Attribute("enable")?.Value);
+        Assert.Equal("2", darkMode.Attribute("colorTone")?.Value);
+
+        var scintilla = Assert.Single(guiConfigs, e => e.Attribute("name")?.Value == "ScintillaPrimaryView");
+        Assert.Equal("show", scintilla.Attribute("lineNumberMargin")?.Value);
+
+        var appPosition = Assert.Single(guiConfigs, e => e.Attribute("name")?.Value == "AppPosition");
+        Assert.Equal("400", appPosition.Attribute("x")?.Value);
+
+        var historyFile = doc.Root.Element("History")!.Element("File");
+        Assert.Equal(@"C:\target-local.txt", historyFile!.Attribute("filename")?.Value);
+    }
+
+    [Fact]
+    public async Task JsonSubsetPrimitive_CaptureAndMergeRestore_PreservesCommentsAndTargetSecrets()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var source = new InMemoryCaptureSource();
+        source.AddTextFile(
+            @"C:\Source\AppData\Roaming\Code\User\settings.json",
+            """
+            {
+              // source comment
+              "editor.fontSize": 16,
+              "window.zoomLevel": 2,
+              "apiToken": "source-secret",
+              "uncaptured": "skip-me"
+            }
+            """);
+
+        var manifest = CreateManifest("vscode");
+        var item = new AdapterItem
+        {
+            Id = "settings",
+            Type = PrimitiveType.JsonSubset,
+            Path = "%APPDATA%/Code/User/settings.json",
+            IncludeKeys = ["editor.*", "apiToken"],
+            ExcludeKeys = ["window.zoomLevel"]
+        };
+
+        var primitive = new JsonSubsetPrimitive();
+        var capture = await primitive.CaptureAsync(manifest, item, source, source.BuildTokenizationContext(), ct);
+
+        var payload = Assert.Single(capture.Payloads);
+        Assert.Equal(SemanticFormat.Json, payload.SemanticFormat);
+        Assert.True(payload.ContainsSecretsScrubbed);
+        var capturedJson = Encoding.UTF8.GetString(payload.ContentBytes);
+        Assert.DoesNotContain("source-secret", capturedJson, StringComparison.Ordinal);
+        Assert.DoesNotContain("uncaptured", capturedJson, StringComparison.Ordinal);
+
+        var target = new InMemoryCaptureSource(
+            userProfile: @"C:\Target\Users\Bob",
+            appData: @"C:\Target\AppData\Roaming",
+            localAppData: @"C:\Target\AppData\Local");
+        target.AddTextFile(
+            @"C:\Target\AppData\Roaming\Code\User\settings.json",
+            """
+            {
+              // user target comment
+              "editor.fontSize": 14,
+              "apiToken": "live-target-secret",
+              "localOnly": true,
+            }
+            """);
+
+        var stage = await primitive.StageRestoreAsync(
+            manifest,
+            item,
+            capture.Payloads,
+            target,
+            new Dictionary<string, string>(),
+            ct);
+
+        var write = Assert.Single(stage.FileWrites);
+        var restored = Encoding.UTF8.GetString(write.ContentBytes);
+        Assert.Contains("// user target comment", restored, StringComparison.Ordinal);
+        Assert.Contains("\"apiToken\": \"live-target-secret\"", restored, StringComparison.Ordinal);
+        Assert.Contains("\"editor.fontSize\": 16,", restored, StringComparison.Ordinal);
+        Assert.Contains("\"localOnly\": true,", restored, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task RegistrySubtreePrimitive_MatchesSemanticNormalizerSchema_AndSkipsScrubbedSecretsOnRestore()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var source = new InMemoryCaptureSource();
+        source.AddRegistryTree(
+            RegistryRoot.Hkcu,
+            @"Software\ExampleApp",
+            new RegistryTreeSnapshot(
+                @"HKCU\Software\ExampleApp",
+                new Dictionary<string, IReadOnlyList<RegistryValueEntry>>
+                {
+                    [""] =
+                    [
+                        new RegistryValueEntry("Lang", RegistryValueKind.String, "en"),
+                        new RegistryValueEntry("WindowWidth", RegistryValueKind.DWord, "1200"),
+                        new RegistryValueEntry("RefreshToken", RegistryValueKind.String, "rt-source-secret"),
+                        new RegistryValueEntry("LastOpened", RegistryValueKind.String, "2026-12-01")
+                    ],
+                    ["Paths"] =
+                    [
+                        new RegistryValueEntry("ExportDir", RegistryValueKind.ExpandString, @"C:\Source\Users\Alice\Exports")
+                    ]
+                }));
+
+        var manifest = CreateManifest("example-app");
+        var item = new AdapterItem
+        {
+            Id = "reg-settings",
+            Type = PrimitiveType.RegistrySubtree,
+            RegistryKey = @"HKCU\Software\ExampleApp",
+            ExcludeValues = ["LastOpened"],
+            RewritePaths = true
+        };
+
+        var primitive = new RegistrySubtreePrimitive();
+        var capture = await primitive.CaptureAsync(manifest, item, source, source.BuildTokenizationContext(), ct);
+
+        var payload = Assert.Single(capture.Payloads);
+        Assert.Equal(EntryKind.Registry, payload.EntryKind);
+        Assert.Equal(SemanticFormat.Registry, payload.SemanticFormat);
+        Assert.True(payload.ContainsSecretsScrubbed);
+
+        var json = Encoding.UTF8.GetString(payload.ContentBytes);
+        Assert.DoesNotContain("rt-source-secret", json, StringComparison.Ordinal);
+        Assert.DoesNotContain("LastOpened", json, StringComparison.Ordinal);
+        Assert.Contains("{{USERPROFILE}}", json, StringComparison.Ordinal);
+
+        // Must match SemanticNormalizer.TryParseRegistrySnapshot schema cleanly.
+        var normalizer = new SemanticNormalizer();
+        var normalized = normalizer.Normalize(json, SemanticFormat.Registry, SemanticNormalizationOptions.Empty);
+        Assert.Contains("\"RootPath\":\"hkcu\\\\software\\\\exampleapp\"", normalized, StringComparison.Ordinal);
+
+        var target = new InMemoryCaptureSource(
+            userProfile: @"C:\Target\Users\Bob",
+            appData: @"C:\Target\AppData\Roaming",
+            localAppData: @"C:\Target\AppData\Local");
+        var stage = await primitive.StageRestoreAsync(
+            manifest,
+            item,
+            capture.Payloads,
+            target,
+            new Dictionary<string, string>(),
+            ct);
+
+        var op = Assert.Single(stage.RegistryOperations);
+        Assert.Equal(RegistryRoot.Hkcu, op.Root);
+        Assert.Equal(@"Software\ExampleApp", op.SubKeyPath);
+        Assert.Equal(RestoreMode.Merge, op.Mode);
+        Assert.DoesNotContain(op.Tree.Keys[""], e => e.Name == "RefreshToken");
+        var exportDir = Assert.Single(op.Tree.Keys["Paths"], e => e.Name == "ExportDir");
+        Assert.Equal(@"C:\Target\Users\Bob\Exports", exportDir.ValueData);
+    }
+
+    [Fact]
+    public async Task CliInventoryPrimitive_SkipsOffline_AndComparesTargetOnRestore()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var manifest = CreateManifest("vscode");
+        var item = new AdapterItem
+        {
+            Id = "extensions",
+            Type = PrimitiveType.CliInventory,
+            Executable = "code",
+            Args = "--list-extensions"
+        };
+
+        var primitive = new CliInventoryPrimitive();
+
+        var offlineSource = new InMemoryCaptureSource(sourceKind: SourceKind.OfflineDrive);
+        var offlineCapture = await primitive.CaptureAsync(manifest, item, offlineSource, offlineSource.BuildTokenizationContext(), ct);
+        Assert.True(offlineCapture.SkippedOffline);
+        Assert.Empty(offlineCapture.Payloads);
+
+        var liveSource = new InMemoryCaptureSource(cliHandler: (_, _) =>
+            new CliExecutionResult(0, "ms-dotnettools.csharp\nredhat.vscode-yaml\n", string.Empty, false));
+        var liveCapture = await primitive.CaptureAsync(manifest, item, liveSource, liveSource.BuildTokenizationContext(), ct);
+        Assert.False(liveCapture.SkippedOffline);
+        var payload = Assert.Single(liveCapture.Payloads);
+        Assert.Equal(EntryKind.CliInventory, payload.EntryKind);
+
+        var targetSource = new InMemoryCaptureSource(cliHandler: (_, _) =>
+            new CliExecutionResult(0, "ms-dotnettools.csharp\n", string.Empty, false));
+        var stage = await primitive.StageRestoreAsync(manifest, item, liveCapture.Payloads, targetSource, new Dictionary<string, string>(), ct);
+        var missing = Assert.Single(stage.RecommendedCommands);
+        Assert.Contains("redhat.vscode-yaml", missing, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task PathRewritePrimitive_RegistersVolumeAliases_AndReportsUnresolvedOrMissingTargetPaths()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var source = new InMemoryCaptureSource(
+            fixedVolumes: [new KnownVolumeInfo("Media", "WorkMedia", "ABCD-1234", "E:")]);
+        source.AddTextFile(
+            @"C:\Source\AppData\Roaming\ObsStudio\scenes.json",
+            """{"overlay": "E:\\Assets\\overlay.png"}""");
+
+        var manifest = CreateManifest("obs-studio");
+        var item = new AdapterItem
+        {
+            Id = "scene-paths",
+            Type = PrimitiveType.PathRewrite,
+            Path = "%APPDATA%/ObsStudio/scenes.json",
+            RewritePaths = true
+        };
+
+        var primitive = new PathRewritePrimitive();
+        var capture = await primitive.CaptureAsync(manifest, item, source, source.BuildTokenizationContext(), ct);
+        var volume = Assert.Single(capture.ReferencedVolumes);
+        Assert.Equal("Media", volume.Alias);
+
+        var target = new InMemoryCaptureSource(
+            userProfile: @"C:\Target\Users\Bob",
+            appData: @"C:\Target\AppData\Roaming",
+            localAppData: @"C:\Target\AppData\Local");
+
+        // 1. Unmapped volume blocks / reports UnresolvedVolumeAliases.
+        var blockedStage = await primitive.StageRestoreAsync(
+            manifest,
+            item,
+            capture.Payloads,
+            target,
+            new Dictionary<string, string>(),
+            ct);
+        Assert.Contains("Media", blockedStage.UnresolvedVolumeAliases);
+
+        // 2. Mapped volume resolves path, but missing target asset is flagged for Restore Preview.
+        var missingAssetStage = await primitive.StageRestoreAsync(
+            manifest,
+            item,
+            capture.Payloads,
+            target,
+            new Dictionary<string, string> { ["Media"] = @"F:\" },
+            ct);
+        Assert.Empty(missingAssetStage.UnresolvedVolumeAliases);
+        Assert.Contains(@"F:\Assets\overlay.png", missingAssetStage.MissingReferencedPaths);
+        var write = Assert.Single(missingAssetStage.FileWrites);
+        Assert.Contains(@"F:\\Assets\\overlay.png", Encoding.UTF8.GetString(write.ContentBytes), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task CrossChannelCaptureAndRestore_CapturesFromScoopAndRestoresToWin32Target()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var scoopChannelRoot = @"C:\Source\Users\Alice\scoop\apps\obs-studio\current\config\obs-studio";
+        var source = new InMemoryCaptureSource(
+            installedChannels: [new InstalledChannelInfo("scoop", scoopChannelRoot, "30.2.0")]);
+        source.AddTextFile(
+            $@"{scoopChannelRoot}\global.ini",
+            """
+            [General]
+            Name=PortableStudio
+            """);
+
+        var manifest = new AdapterManifest
+        {
+            SchemaVersion = 1,
+            Id = "obs-studio",
+            Name = "OBS Studio",
+            Category = AdapterCategory.Creator,
+            SupportLevel = SupportLevel.Verified,
+            Channels = new Dictionary<string, ChannelDefinition>(StringComparer.Ordinal)
+            {
+                ["win32"] = new ChannelDefinition
+                {
+                    Detect = new ChannelDetectProbe { Paths = ["%APPDATA%/obs-studio"] }
+                },
+                ["scoop"] = new ChannelDefinition
+                {
+                    Detect = new ChannelDetectProbe { Paths = ["%USERPROFILE%/scoop/apps/obs-studio/current/config/obs-studio"] },
+                    RootOverride = "%USERPROFILE%/scoop/apps/obs-studio/current/config/obs-studio"
+                }
+            },
+            Items =
+            [
+                new AdapterItem
+                {
+                    Id = "global-ini",
+                    Type = PrimitiveType.IniSection,
+                    Path = "%APPDATA%/obs-studio/global.ini"
+                }
+            ]
+        };
+
+        var primitive = new IniSectionPrimitive();
+        var capture = await primitive.CaptureAsync(manifest, manifest.Items[0], source, source.BuildTokenizationContext(), ct);
+        var payload = Assert.Single(capture.Payloads);
+        Assert.Equal("{{CHANNEL_ROOT:obs-studio}}/global.ini", payload.LogicalPath);
+
+        var target = new InMemoryCaptureSource(
+            userProfile: @"C:\Target\Users\Bob",
+            appData: @"C:\Target\AppData\Roaming",
+            localAppData: @"C:\Target\AppData\Local",
+            installedChannels: [new InstalledChannelInfo("win32", @"C:\Target\AppData\Roaming\obs-studio", "30.2.0")]);
+
+        var stage = await primitive.StageRestoreAsync(
+            manifest,
+            manifest.Items[0],
+            capture.Payloads,
+            target,
+            new Dictionary<string, string>(),
+            ct);
+
+        var write = Assert.Single(stage.FileWrites);
+        Assert.Equal(@"C:\Target\AppData\Roaming\obs-studio\global.ini", write.TargetPath);
+        Assert.Contains("Name=PortableStudio", Encoding.UTF8.GetString(write.ContentBytes), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task IniAndXmlPrimitives_PreserveUtf16LeEncodingAndLiveSecretsOnMerge()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var source = new InMemoryCaptureSource();
+        source.AddTextFile(
+            @"C:\Source\AppData\Roaming\Tool\app.ini",
+            """
+            [General]
+            Theme=Dark
+            api_key=sk-src
+            """);
+
+        var iniManifest = CreateManifest("tool");
+        var iniItem = new AdapterItem { Id = "ini", Type = PrimitiveType.IniSection, Path = "%APPDATA%/Tool/app.ini" };
+        var iniPrimitive = new IniSectionPrimitive();
+        var iniCapture = await iniPrimitive.CaptureAsync(iniManifest, iniItem, source, source.BuildTokenizationContext(), ct);
+
+        var target = new InMemoryCaptureSource(
+            userProfile: @"C:\Target\Users\Bob",
+            appData: @"C:\Target\AppData\Roaming",
+            localAppData: @"C:\Target\AppData\Local");
+        var utf16Bytes = Encoding.Unicode.GetPreamble()
+            .Concat(Encoding.Unicode.GetBytes("[General]\r\nTheme=Light\r\napi_key=live-secret\r\n"))
+            .ToArray();
+        target.AddRawBytes(@"C:\Target\AppData\Roaming\Tool\app.ini", utf16Bytes);
+
+        var iniStage = await iniPrimitive.StageRestoreAsync(iniManifest, iniItem, iniCapture.Payloads, target, new Dictionary<string, string>(), ct);
+        var iniWrite = Assert.Single(iniStage.FileWrites);
+        Assert.True(iniWrite.ContentBytes.Length >= 2 && iniWrite.ContentBytes[0] == 0xFF && iniWrite.ContentBytes[1] == 0xFE);
+        var iniDecoded = Encoding.Unicode.GetString(iniWrite.ContentBytes, 2, iniWrite.ContentBytes.Length - 2);
+        Assert.Contains("Theme=Dark", iniDecoded, StringComparison.Ordinal);
+        Assert.Contains("api_key=live-secret", iniDecoded, StringComparison.Ordinal);
+
+        // XML secret preservation on merge.
+        source.AddTextFile(
+            @"C:\Source\AppData\Roaming\Tool\config.xml",
+            """
+            <Config>
+              <Settings theme="dark" apiKey="src-secret" />
+            </Config>
+            """);
+        target.AddTextFile(
+            @"C:\Target\AppData\Roaming\Tool\config.xml",
+            """
+            <Config>
+              <Settings theme="light" apiKey="live-xml-secret" />
+              <LocalOnly keep="true" />
+            </Config>
+            """);
+
+        var xmlItem = new AdapterItem
+        {
+            Id = "xml",
+            Type = PrimitiveType.XmlXPath,
+            Path = "%APPDATA%/Tool/config.xml",
+            XPaths = ["/Config/Settings"]
+        };
+        var xmlPrimitive = new XmlXPathPrimitive();
+        var xmlCapture = await xmlPrimitive.CaptureAsync(iniManifest, xmlItem, source, source.BuildTokenizationContext(), ct);
+        var xmlStage = await xmlPrimitive.StageRestoreAsync(iniManifest, xmlItem, xmlCapture.Payloads, target, new Dictionary<string, string>(), ct);
+        var xmlWrite = Assert.Single(xmlStage.FileWrites);
+        var mergedXml = Encoding.UTF8.GetString(xmlWrite.ContentBytes);
+        Assert.Contains("theme=\"dark\"", mergedXml, StringComparison.Ordinal);
+        Assert.Contains("apiKey=\"live-xml-secret\"", mergedXml, StringComparison.Ordinal);
+        Assert.Contains("<LocalOnly keep=\"true\" />", mergedXml, StringComparison.Ordinal);
+    }
+
+    private static AdapterManifest CreateManifest(string id) => new()
+    {
+        SchemaVersion = 1,
+        Id = id,
+        Name = id,
+        Category = AdapterCategory.Dev,
+        SupportLevel = SupportLevel.Verified,
+        Items = [new AdapterItem { Id = "placeholder", Type = PrimitiveType.FileGlob, Path = "%APPDATA%" }]
+    };
+
+    private static void CreateKvDatabase(string dbPath, IReadOnlyDictionary<string, string> rows)
+    {
+        using var conn = new SqliteConnection($"Data Source={dbPath};Pooling=False");
+        conn.Open();
+        using (var create = conn.CreateCommand())
+        {
+            create.CommandText = "CREATE TABLE ItemTable (key TEXT PRIMARY KEY, value BLOB);";
+            create.ExecuteNonQuery();
+        }
+
+        foreach (var (key, value) in rows)
+        {
+            using var insert = conn.CreateCommand();
+            insert.CommandText = "INSERT INTO ItemTable (key, value) VALUES (@k, @v);";
+            insert.Parameters.AddWithValue("@k", key);
+            insert.Parameters.AddWithValue("@v", Encoding.UTF8.GetBytes(value));
+            insert.ExecuteNonQuery();
+        }
+    }
+
+    private static void ApplySqliteUpsertBatch(string dbPath, SqliteUpsertBatch batch)
+    {
+        using var conn = new SqliteConnection($"Data Source={dbPath};Pooling=False");
+        conn.Open();
+        using var tx = conn.BeginTransaction();
+        foreach (var (key, value) in batch.Entries)
+        {
+            using var cmd = conn.CreateCommand();
+            cmd.Transaction = tx;
+            cmd.CommandText = $"INSERT OR REPLACE INTO [{batch.TableName}] (key, value) VALUES (@k, @v);";
+            cmd.Parameters.AddWithValue("@k", key);
+            cmd.Parameters.AddWithValue("@v", value is null ? DBNull.Value : Encoding.UTF8.GetBytes(value));
+            cmd.ExecuteNonQuery();
+        }
+
+        tx.Commit();
+    }
+
+    private static Dictionary<string, string> ReadKvDatabase(string dbPath)
+    {
+        var result = new Dictionary<string, string>(StringComparer.Ordinal);
+        using var conn = new SqliteConnection($"Data Source={dbPath};Mode=ReadOnly;Pooling=False");
+        conn.Open();
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText = "SELECT key, value FROM ItemTable;";
+        using var reader = cmd.ExecuteReader();
+        while (reader.Read())
+        {
+            var key = reader.GetString(0);
+            var val = reader.IsDBNull(1)
+                ? string.Empty
+                : reader.GetFieldValue<byte[]>(1) is { } bytes
+                    ? Encoding.UTF8.GetString(bytes)
+                    : string.Empty;
+            result[key] = val;
+        }
+
+        return result;
+    }
+
+    private sealed class InMemoryCaptureSource : ICaptureSource
+    {
+        private readonly Dictionary<KnownFolderToken, string> _folders;
+        private readonly IReadOnlyList<KnownVolumeInfo> _fixedVolumes;
+        private readonly Dictionary<string, Func<Stream>> _files = new(StringComparer.OrdinalIgnoreCase);
+        private readonly Dictionary<(RegistryRoot, string), RegistryTreeSnapshot> _registry = new();
+        private readonly Dictionary<string, byte[]> _sqliteDbs = new(StringComparer.OrdinalIgnoreCase);
+        private readonly Func<string, string, CliExecutionResult> _cliHandler;
+        private readonly IReadOnlyList<InstalledChannelInfo> _installedChannels;
+
+        public InMemoryCaptureSource(
+            SourceKind sourceKind = SourceKind.Live,
+            string userProfile = @"C:\Source\Users\Alice",
+            string appData = @"C:\Source\AppData\Roaming",
+            string localAppData = @"C:\Source\AppData\Local",
+            IReadOnlyList<KnownVolumeInfo>? fixedVolumes = null,
+            Func<string, string, CliExecutionResult>? cliHandler = null,
+            IReadOnlyList<InstalledChannelInfo>? installedChannels = null)
+        {
+            SourceKind = sourceKind;
+            _folders = new Dictionary<KnownFolderToken, string>
+            {
+                [KnownFolderToken.UserProfile] = userProfile,
+                [KnownFolderToken.AppData] = appData,
+                [KnownFolderToken.LocalAppData] = localAppData,
+                [KnownFolderToken.ProgramData] = @"C:\ProgramData",
+                [KnownFolderToken.ProgramFiles] = @"C:\Program Files",
+                [KnownFolderToken.ProgramFilesX86] = @"C:\Program Files (x86)"
+            };
+            _fixedVolumes = fixedVolumes ?? [];
+            _cliHandler = cliHandler ?? ((_, _) => new CliExecutionResult(0, string.Empty, string.Empty, sourceKind == SourceKind.OfflineDrive));
+            _installedChannels = installedChannels ?? [];
+        }
+
+        public SourceKind SourceKind { get; }
+
+        public TokenizationContext BuildTokenizationContext() => new(_folders, _fixedVolumes);
+
+        public void AddTextFile(string path, string content)
+        {
+            var bytes = Encoding.UTF8.GetBytes(content);
+            _files[NormalizePath(path)] = () => new MemoryStream(bytes, writable: false);
+        }
+
+        public void AddRawBytes(string path, byte[] bytes)
+        {
+            _files[NormalizePath(path)] = () => new MemoryStream(bytes, writable: false);
+        }
+
+        public void AddVirtualSizedFile(string path, byte[] backingSample, long reportedLength)
+        {
+            _files[NormalizePath(path)] = () => new VirtualLengthStream(backingSample, reportedLength);
+        }
+
+        public void AddDiskBackedFile(string path, string diskFilePath)
+        {
+            _files[NormalizePath(path)] = () => File.OpenRead(diskFilePath);
+        }
+
+        public void AddRegistryTree(RegistryRoot root, string subKeyPath, RegistryTreeSnapshot tree)
+        {
+            _registry[(root, subKeyPath.Trim('\\'))] = tree;
+        }
+
+        public void AddSqliteDb(string dbPath, byte[] bytes)
+        {
+            _sqliteDbs[NormalizePath(dbPath)] = bytes;
+        }
+
+        public MachineRecord GetMachineMetadata() => new()
+        {
+            MachineId = "test-machine",
+            Hostname = "TESTPC",
+            WindowsVersion = "10.0.26300",
+            Username = "Alice",
+            IsOfflineSource = SourceKind == SourceKind.OfflineDrive
+        };
+
+        public IReadOnlyList<string> DiscoverUsers() => ["Alice"];
+        public string? ResolveKnownFolder(KnownFolderToken token, string? channel = null) => _folders.GetValueOrDefault(token);
+        public IReadOnlyList<KnownVolumeInfo> GetFixedVolumes() => _fixedVolumes;
+        public bool FileExists(string path) => _files.ContainsKey(NormalizePath(path));
+
+        public Stream OpenRead(string path)
+        {
+            var normalized = NormalizePath(path);
+            return _files.TryGetValue(normalized, out var factory)
+                ? factory()
+                : throw new FileNotFoundException($"File not found: {path}");
+        }
+
+        public IEnumerable<string> EnumerateFiles(string root, string includeGlob)
+        {
+            var normalizedRoot = NormalizePath(root).TrimEnd('\\') + "\\";
+            return _files.Keys.Where(k => k.StartsWith(normalizedRoot, StringComparison.OrdinalIgnoreCase)).OrderBy(k => k, StringComparer.OrdinalIgnoreCase);
+        }
+
+        public RegistryTreeSnapshot? ReadRegistrySubtree(RegistryRoot root, string subKeyPath, string? msixPackageFamily = null) =>
+            _registry.GetValueOrDefault((root, subKeyPath.Trim('\\')));
+
+        public byte[] ReadSqliteDatabaseBytes(string dbPath) =>
+            _sqliteDbs.TryGetValue(NormalizePath(dbPath), out var bytes)
+                ? bytes
+                : throw new FileNotFoundException($"SQLite DB not found: {dbPath}");
+
+        public Task<CliExecutionResult> RunCliAsync(string executable, string args, CancellationToken ct) =>
+            Task.FromResult(SourceKind == SourceKind.OfflineDrive
+                ? new CliExecutionResult(0, string.Empty, string.Empty, SkippedOffline: true)
+                : _cliHandler(executable, args));
+
+        public IReadOnlyList<InstalledChannelInfo> DetectChannels(AdapterManifest manifest) => _installedChannels;
+
+        private static string NormalizePath(string path) => path.Replace('/', '\\');
+
+        private sealed class VirtualLengthStream(byte[] sample, long reportedLength) : Stream
+        {
+            private long _position;
+            public override bool CanRead => true;
+            public override bool CanSeek => true;
+            public override bool CanWrite => false;
+            public override long Length => reportedLength;
+            public override long Position
+            {
+                get => _position;
+                set => _position = value;
+            }
+            public override void Flush() { }
+            public override int Read(byte[] buffer, int offset, int count)
+            {
+                if (_position >= reportedLength || count == 0)
+                {
+                    return 0;
+                }
+
+                var toCopy = (int)Math.Min(count, reportedLength - _position);
+                for (var i = 0; i < toCopy; i++)
+                {
+                    buffer[offset + i] = sample[(_position + i) % sample.Length];
+                }
+
+                _position += toCopy;
+                return toCopy;
+            }
+            public override long Seek(long offset, SeekOrigin origin) => _position = origin switch
+            {
+                SeekOrigin.Begin => offset,
+                SeekOrigin.Current => _position + offset,
+                SeekOrigin.End => reportedLength + offset,
+                _ => throw new ArgumentOutOfRangeException(nameof(origin))
+            };
+            public override void SetLength(long value) => throw new NotSupportedException();
+            public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+        }
+    }
+}
