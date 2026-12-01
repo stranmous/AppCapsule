@@ -174,9 +174,16 @@ public sealed partial class PathRewritePrimitive : IAdapterPrimitive
                 missingPaths,
                 warnings);
 
+            var outputBytes = PrimitiveSupport.StageTextPayload(
+                detokenized,
+                payload.SemanticFormat,
+                targetPath,
+                targetSource,
+                item.EffectiveRestoreMode);
+
             writes.Add(new StagedFileWrite(
                 targetPath,
-                Encoding.UTF8.GetBytes(detokenized),
+                outputBytes,
                 payload.LogicalPath,
                 item.EffectiveRestoreMode));
         }

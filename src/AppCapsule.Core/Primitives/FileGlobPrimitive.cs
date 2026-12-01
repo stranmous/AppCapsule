@@ -188,16 +188,24 @@ public sealed class FileGlobPrimitive : IAdapterPrimitive
             }
 
             var outputBytes = payload.ContentBytes;
-            if (item.RewritePaths && PrimitiveSupport.TryDecodeStrictUtf8(payload.ContentBytes, out var text))
+            if (PrimitiveSupport.TryDecodeStrictUtf8(payload.ContentBytes, out var text))
             {
-                var detokenized = PrimitiveSupport.DetokenizeCapturedContentIfNeeded(
-                    text,
-                    rewritePaths: true,
+                var processedText = item.RewritePaths
+                    ? PrimitiveSupport.DetokenizeCapturedContentIfNeeded(
+                        text,
+                        rewritePaths: true,
+                        targetSource,
+                        _volumeRemapper,
+                        volumeRoots,
+                        unresolvedVolumes)
+                    : text;
+
+                outputBytes = PrimitiveSupport.StageTextPayload(
+                    processedText,
+                    payload.SemanticFormat,
+                    targetPath,
                     targetSource,
-                    _volumeRemapper,
-                    volumeRoots,
-                    unresolvedVolumes);
-                outputBytes = Encoding.UTF8.GetBytes(detokenized);
+                    item.EffectiveRestoreMode);
             }
 
             writes.Add(new StagedFileWrite(

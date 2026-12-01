@@ -112,6 +112,11 @@ internal static partial class PrimitiveSupport
         RegexOptions.CultureInvariant)]
     private static partial Regex VolumeReferenceRegex();
 
+    [GeneratedRegex(
+        @"^(?<prefix>(?:export\s+)?)(?<key>[A-Za-z0-9_.-]+)(?<sep>\s*[:=]\s*)(?<rawVal>.*)$",
+        RegexOptions.CultureInvariant)]
+    private static partial Regex PlainTextKeyValueRegex();
+
     internal static string NormalizeWindowsPath(string path) =>
         PathTokenConventions.NormalizeSeparatorsToSingleBackslash(path.Trim());
 
@@ -595,6 +600,163 @@ internal static partial class PrimitiveSupport
                 target.Add(vol);
             }
         }
+    }
+
+    internal static byte[] StageTextPayload(
+        string capturedText,
+        SemanticFormat hintFormat,
+        string targetPath,
+        ICaptureSource targetSource,
+        RestoreMode mode)
+    {
+        var effectiveFormat = hintFormat == SemanticFormat.PlainText
+            ? InferSemanticFormatFromPath(targetPath)
+            : hintFormat;
+
+        if (mode == RestoreMode.Merge && targetSource.FileExists(targetPath))
+        {
+            string targetText;
+            bool preferUtf16Le;
+            using (var stream = targetSource.OpenRead(targetPath))
+            {
+                targetText = ReadAllTextDetectEncoding(stream, out preferUtf16Le);
+            }
+
+            var merged = effectiveFormat switch
+            {
+                SemanticFormat.Json => JsoncSpanPatcher.Patch(targetText, capturedText),
+                SemanticFormat.Ini => IniSectionPrimitive.MergeIniPreservingComments(targetText, capturedText),
+                SemanticFormat.Xml => XmlXPathPrimitive.MergeXmlDocuments(targetText, capturedText, []),
+                _ => MergePlainTextPreservingCommentsAndSecrets(targetText, capturedText)
+            };
+
+            return EncodeTargetText(merged, preferUtf16Le);
+        }
+
+        if (!capturedText.Contains(SecretScanner.ScrubSentinel, StringComparison.Ordinal))
+        {
+            return Encoding.UTF8.GetBytes(capturedText);
+        }
+
+        var stripped = effectiveFormat switch
+        {
+            SemanticFormat.Json => JsoncSpanPatcher.StripScrubbedSentinels(capturedText),
+            SemanticFormat.Ini => IniSectionPrimitive.StripScrubbedIniEntries(capturedText),
+            SemanticFormat.Xml => XmlXPathPrimitive.StripScrubbedSentinelsFromXml(capturedText),
+            _ => StripScrubbedPlainTextLines(capturedText)
+        };
+
+        return Encoding.UTF8.GetBytes(stripped);
+    }
+
+    private static string MergePlainTextPreservingCommentsAndSecrets(string targetText, string capturedText)
+    {
+        var newline = targetText.Contains("\r\n", StringComparison.Ordinal) ? "\r\n" : "\n";
+        var targetLines = SplitLinesPreservingEmpty(targetText);
+        var capturedLines = SplitLinesPreservingEmpty(capturedText);
+
+        var capturedKv = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        var orderedCapturedKvKeys = new List<string>();
+        var scrubbedKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var extraNonKvLines = new List<string>();
+
+        foreach (var line in capturedLines)
+        {
+            var trimmed = line.Trim();
+            if (trimmed.Length == 0 || trimmed[0] is '#' or ';')
+            {
+                continue;
+            }
+
+            var match = PlainTextKeyValueRegex().Match(line);
+            if (match.Success)
+            {
+                var key = match.Groups["key"].Value;
+                if (line.Contains(SecretScanner.ScrubSentinel, StringComparison.Ordinal))
+                {
+                    scrubbedKeys.Add(key);
+                    capturedKv.Remove(key);
+                    continue;
+                }
+
+                scrubbedKeys.Remove(key);
+                if (!capturedKv.ContainsKey(key))
+                {
+                    orderedCapturedKvKeys.Add(key);
+                }
+
+                capturedKv[key] = line;
+            }
+            else if (!line.Contains(SecretScanner.ScrubSentinel, StringComparison.Ordinal))
+            {
+                extraNonKvLines.Add(line);
+            }
+        }
+
+        var appliedKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var existingLines = new HashSet<string>(targetLines, StringComparer.Ordinal);
+        var output = new List<string>(targetLines.Count + orderedCapturedKvKeys.Count);
+
+        foreach (var line in targetLines)
+        {
+            var trimmed = line.Trim();
+            if (trimmed.Length > 0 && trimmed[0] is not ('#' or ';'))
+            {
+                var match = PlainTextKeyValueRegex().Match(line);
+                if (match.Success)
+                {
+                    var key = match.Groups["key"].Value;
+                    if (!scrubbedKeys.Contains(key) && capturedKv.TryGetValue(key, out var replacementLine))
+                    {
+                        appliedKeys.Add(key);
+                        output.Add(replacementLine);
+                        continue;
+                    }
+                }
+            }
+
+            output.Add(line);
+        }
+
+        foreach (var key in orderedCapturedKvKeys)
+        {
+            if (appliedKeys.Add(key) && capturedKv.TryGetValue(key, out var line))
+            {
+                output.Add(line);
+            }
+        }
+
+        foreach (var extraLine in extraNonKvLines)
+        {
+            if (!existingLines.Contains(extraLine))
+            {
+                output.Add(extraLine);
+            }
+        }
+
+        var joined = string.Join(newline, output);
+        return targetText.EndsWith('\n') ? joined + newline : joined;
+    }
+
+    private static string StripScrubbedPlainTextLines(string text)
+    {
+        var newline = text.Contains("\r\n", StringComparison.Ordinal) ? "\r\n" : "\n";
+        var lines = SplitLinesPreservingEmpty(text);
+        var kept = lines.Where(static line => !line.Contains(SecretScanner.ScrubSentinel, StringComparison.Ordinal)).ToList();
+        var joined = string.Join(newline, kept);
+        return text.EndsWith('\n') && kept.Count > 0 ? joined + newline : joined;
+    }
+
+    private static List<string> SplitLinesPreservingEmpty(string text)
+    {
+        var normalized = text.Replace("\r\n", "\n", StringComparison.Ordinal).Replace('\r', '\n');
+        var list = normalized.Split('\n').ToList();
+        if (list.Count > 0 && list[^1].Length == 0 && normalized.EndsWith('\n'))
+        {
+            list.RemoveAt(list.Count - 1);
+        }
+
+        return list;
     }
 
     private static IEnumerable<string> EnumerateChannelCandidateTemplates(ChannelDefinition def)

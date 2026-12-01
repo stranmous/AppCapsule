@@ -762,6 +762,331 @@ public sealed class PrimitivesTests : IDisposable
         Assert.Contains("<LocalOnly keep=\"true\" />", mergedXml, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public async Task PathRewritePrimitive_MergeMode_PreservesUncapturedKeysAndTargetSecrets_AndStripsSentinelWhenReplacing()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var source = new InMemoryCaptureSource(
+            fixedVolumes: [new KnownVolumeInfo("Media", "WorkMedia", "ABCD-1234", "E:")]);
+
+        source.AddTextFile(
+            @"C:\Source\AppData\Roaming\RewriteApp\config.json",
+            """
+            {
+              "assetPath": "E:\\Assets\\overlay.png",
+              "apiToken": "src-json-secret"
+            }
+            """);
+        source.AddTextFile(
+            @"C:\Source\AppData\Roaming\RewriteApp\settings.ini",
+            """
+            [Paths]
+            Media=E:\Assets\clip.mp4
+            [Auth]
+            oauth=src-ini-secret
+            """);
+        source.AddTextFile(
+            @"C:\Source\AppData\Roaming\RewriteApp\session.xml",
+            """
+            <Session>
+              <File path="E:\Assets\doc.txt" />
+              <ApiKey>src-xml-secret</ApiKey>
+            </Session>
+            """);
+
+        var manifest = CreateManifest("rewrite-app");
+        var mergeItem = new AdapterItem
+        {
+            Id = "rewrites",
+            Type = PrimitiveType.PathRewrite,
+            Path = "%APPDATA%/RewriteApp",
+            Include = ["**/*"],
+            RewritePaths = true
+        };
+        Assert.Equal(RestoreMode.Merge, mergeItem.EffectiveRestoreMode);
+
+        var primitive = new PathRewritePrimitive();
+        var capture = await primitive.CaptureAsync(manifest, mergeItem, source, source.BuildTokenizationContext(), ct);
+        Assert.Equal(3, capture.Payloads.Count);
+
+        var target = new InMemoryCaptureSource(
+            userProfile: @"C:\Target\Users\Bob",
+            appData: @"C:\Target\AppData\Roaming",
+            localAppData: @"C:\Target\AppData\Local");
+        target.AddTextFile(
+            @"C:\Target\AppData\Roaming\RewriteApp\config.json",
+            """
+            {
+              // keep jsonc comment
+              "assetPath": "C:\\old.png",
+              "apiToken": "live-json-secret",
+              "localFlag": true,
+            }
+            """);
+        target.AddTextFile(
+            @"C:\Target\AppData\Roaming\RewriteApp\settings.ini",
+            """
+            ; keep ini comment
+            [Paths]
+            Media=C:\old.mp4
+            LocalScratch=C:\scratch
+            [Auth]
+            oauth=live-ini-secret
+            """);
+        target.AddTextFile(
+            @"C:\Target\AppData\Roaming\RewriteApp\session.xml",
+            """
+            <Session>
+              <!-- keep xml comment -->
+              <File path="C:\old.txt" />
+              <ApiKey>live-xml-secret</ApiKey>
+              <LocalOnly>true</LocalOnly>
+            </Session>
+            """);
+
+        var mergeStage = await primitive.StageRestoreAsync(
+            manifest,
+            mergeItem,
+            capture.Payloads,
+            target,
+            new Dictionary<string, string> { ["Media"] = @"F:\" },
+            ct);
+
+        Assert.Equal(3, mergeStage.FileWrites.Count);
+        var jsonWrite = Assert.Single(mergeStage.FileWrites, w => w.TargetPath.EndsWith("config.json", StringComparison.OrdinalIgnoreCase));
+        var mergedJson = Encoding.UTF8.GetString(jsonWrite.ContentBytes);
+        Assert.Contains("// keep jsonc comment", mergedJson, StringComparison.Ordinal);
+        Assert.Contains(@"F:\\Assets\\overlay.png", mergedJson, StringComparison.Ordinal);
+        Assert.Contains("\"apiToken\": \"live-json-secret\"", mergedJson, StringComparison.Ordinal);
+        Assert.Contains("\"localFlag\": true,", mergedJson, StringComparison.Ordinal);
+        Assert.DoesNotContain(SecretScanner.ScrubSentinel, mergedJson, StringComparison.Ordinal);
+
+        var iniWrite = Assert.Single(mergeStage.FileWrites, w => w.TargetPath.EndsWith("settings.ini", StringComparison.OrdinalIgnoreCase));
+        var mergedIni = Encoding.UTF8.GetString(iniWrite.ContentBytes);
+        Assert.Contains("; keep ini comment", mergedIni, StringComparison.Ordinal);
+        Assert.Contains(@"Media=F:\Assets\clip.mp4", mergedIni, StringComparison.Ordinal);
+        Assert.Contains(@"LocalScratch=C:\scratch", mergedIni, StringComparison.Ordinal);
+        Assert.Contains("oauth=live-ini-secret", mergedIni, StringComparison.Ordinal);
+        Assert.DoesNotContain(SecretScanner.ScrubSentinel, mergedIni, StringComparison.Ordinal);
+
+        var xmlWrite = Assert.Single(mergeStage.FileWrites, w => w.TargetPath.EndsWith("session.xml", StringComparison.OrdinalIgnoreCase));
+        var mergedXml = Encoding.UTF8.GetString(xmlWrite.ContentBytes);
+        Assert.Contains("<!-- keep xml comment -->", mergedXml, StringComparison.Ordinal);
+        Assert.Contains(@"path=""F:\Assets\doc.txt""", mergedXml, StringComparison.Ordinal);
+        Assert.Contains("<ApiKey>live-xml-secret</ApiKey>", mergedXml, StringComparison.Ordinal);
+        Assert.Contains("<LocalOnly>true</LocalOnly>", mergedXml, StringComparison.Ordinal);
+        Assert.DoesNotContain(SecretScanner.ScrubSentinel, mergedXml, StringComparison.Ordinal);
+
+        // Replace mode and fresh targets must strip [SCRUBBED_BY_APPCAPSULE] rather than writing it to disk.
+        var replaceItem = mergeItem with { RestoreMode = RestoreMode.Replace };
+        var replaceStage = await primitive.StageRestoreAsync(
+            manifest,
+            replaceItem,
+            capture.Payloads,
+            target,
+            new Dictionary<string, string> { ["Media"] = @"F:\" },
+            ct);
+
+        Assert.Equal(3, replaceStage.FileWrites.Count);
+        foreach (var write in replaceStage.FileWrites)
+        {
+            var text = Encoding.UTF8.GetString(write.ContentBytes);
+            Assert.DoesNotContain(SecretScanner.ScrubSentinel, text, StringComparison.Ordinal);
+        }
+
+        var freshTarget = new InMemoryCaptureSource(
+            userProfile: @"C:\Fresh\Users\Bob",
+            appData: @"C:\Fresh\AppData\Roaming",
+            localAppData: @"C:\Fresh\AppData\Local");
+        var freshStage = await primitive.StageRestoreAsync(
+            manifest,
+            mergeItem,
+            capture.Payloads,
+            freshTarget,
+            new Dictionary<string, string> { ["Media"] = @"F:\" },
+            ct);
+
+        foreach (var write in freshStage.FileWrites)
+        {
+            var text = Encoding.UTF8.GetString(write.ContentBytes);
+            Assert.DoesNotContain(SecretScanner.ScrubSentinel, text, StringComparison.Ordinal);
+        }
+    }
+
+    [Fact]
+    public async Task FileGlobPrimitive_MergeModePreservesSecrets_AndReplaceModeStripsScrubSentinel()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var source = new InMemoryCaptureSource();
+        source.AddTextFile(
+            @"C:\Source\AppData\Roaming\GlobApp\settings.json",
+            """
+            {
+              "theme": "dark",
+              "api_key": "src-secret"
+            }
+            """);
+        source.AddTextFile(
+            @"C:\Source\AppData\Roaming\GlobApp\notes.env",
+            """
+            # environment
+            MODE=prod
+            SECRET_TOKEN=src-env-secret
+            """);
+
+        var manifest = CreateManifest("glob-app");
+        var replaceItem = new AdapterItem
+        {
+            Id = "glob-replace",
+            Type = PrimitiveType.FileGlob,
+            Path = "%APPDATA%/GlobApp",
+            Include = ["**/*"]
+        };
+
+        var primitive = new FileGlobPrimitive();
+        var capture = await primitive.CaptureAsync(manifest, replaceItem, source, source.BuildTokenizationContext(), ct);
+        Assert.Equal(2, capture.Payloads.Count);
+
+        var target = new InMemoryCaptureSource(
+            userProfile: @"C:\Target\Users\Bob",
+            appData: @"C:\Target\AppData\Roaming",
+            localAppData: @"C:\Target\AppData\Local");
+        target.AddTextFile(
+            @"C:\Target\AppData\Roaming\GlobApp\settings.json",
+            """
+            {
+              // keep comment
+              "theme": "light",
+              "api_key": "live-target-secret",
+              "local": 1
+            }
+            """);
+        target.AddTextFile(
+            @"C:\Target\AppData\Roaming\GlobApp\notes.env",
+            """
+            # target comment
+            MODE=dev
+            SECRET_TOKEN=live-env-secret
+            LOCAL_VAR=keep
+            """);
+
+        var replaceStage = await primitive.StageRestoreAsync(manifest, replaceItem, capture.Payloads, target, new Dictionary<string, string>(), ct);
+        foreach (var write in replaceStage.FileWrites)
+        {
+            var text = Encoding.UTF8.GetString(write.ContentBytes);
+            Assert.DoesNotContain(SecretScanner.ScrubSentinel, text, StringComparison.Ordinal);
+        }
+
+        var mergeItem = replaceItem with { RestoreMode = RestoreMode.Merge };
+        var mergeStage = await primitive.StageRestoreAsync(manifest, mergeItem, capture.Payloads, target, new Dictionary<string, string>(), ct);
+
+        var jsonWrite = Assert.Single(mergeStage.FileWrites, w => w.TargetPath.EndsWith("settings.json", StringComparison.OrdinalIgnoreCase));
+        var mergedJson = Encoding.UTF8.GetString(jsonWrite.ContentBytes);
+        Assert.Contains("// keep comment", mergedJson, StringComparison.Ordinal);
+        Assert.Contains("\"theme\": \"dark\"", mergedJson, StringComparison.Ordinal);
+        Assert.Contains("\"api_key\": \"live-target-secret\"", mergedJson, StringComparison.Ordinal);
+        Assert.Contains("\"local\": 1", mergedJson, StringComparison.Ordinal);
+        Assert.DoesNotContain(SecretScanner.ScrubSentinel, mergedJson, StringComparison.Ordinal);
+
+        var envWrite = Assert.Single(mergeStage.FileWrites, w => w.TargetPath.EndsWith("notes.env", StringComparison.OrdinalIgnoreCase));
+        var mergedEnv = Encoding.UTF8.GetString(envWrite.ContentBytes);
+        Assert.Contains("# target comment", mergedEnv, StringComparison.Ordinal);
+        Assert.Contains("MODE=prod", mergedEnv, StringComparison.Ordinal);
+        Assert.Contains("SECRET_TOKEN=live-env-secret", mergedEnv, StringComparison.Ordinal);
+        Assert.Contains("LOCAL_VAR=keep", mergedEnv, StringComparison.Ordinal);
+        Assert.DoesNotContain(SecretScanner.ScrubSentinel, mergedEnv, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task XmlXPathPrimitive_RepeatedMergeRestore_DoesNotDuplicateUnkeyedListElements_AndPatchesAllMatchedAttributes()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var source = new InMemoryCaptureSource();
+        source.AddTextFile(
+            @"C:\Source\AppData\Roaming\ListXml\config.xml",
+            """
+            <?xml version="1.0" encoding="utf-8"?>
+            <Config>
+              <Entries>
+                <Entry>first-updated</Entry>
+                <Entry>second-updated</Entry>
+              </Entries>
+              <Items>
+                <Item label="alpha" enabled="true" />
+                <Item label="beta" enabled="true" />
+              </Items>
+            </Config>
+            """);
+
+        var manifest = CreateManifest("list-xml");
+        var item = new AdapterItem
+        {
+            Id = "list-and-attrs",
+            Type = PrimitiveType.XmlXPath,
+            Path = "%APPDATA%/ListXml/config.xml",
+            XPaths =
+            [
+                "/Config/Entries/Entry",
+                "//Item/@enabled"
+            ]
+        };
+
+        var primitive = new XmlXPathPrimitive();
+        var capture = await primitive.CaptureAsync(manifest, item, source, source.BuildTokenizationContext(), ct);
+        var capturedXml = Encoding.UTF8.GetString(Assert.Single(capture.Payloads).ContentBytes);
+        Assert.Contains("first-updated", capturedXml, StringComparison.Ordinal);
+        Assert.Contains("second-updated", capturedXml, StringComparison.Ordinal);
+
+        var target = new InMemoryCaptureSource(
+            userProfile: @"C:\Target\Users\Bob",
+            appData: @"C:\Target\AppData\Roaming",
+            localAppData: @"C:\Target\AppData\Local");
+        const string targetXmlPath = @"C:\Target\AppData\Roaming\ListXml\config.xml";
+        target.AddTextFile(
+            targetXmlPath,
+            """
+            <?xml version="1.0" encoding="utf-8"?>
+            <Config>
+              <Entries>
+                <Entry>old-first</Entry>
+                <Entry>old-second</Entry>
+              </Entries>
+              <Items>
+                <Item label="alpha" enabled="false" />
+                <Item label="beta" enabled="false" />
+              </Items>
+              <Other>keep-me</Other>
+            </Config>
+            """);
+
+        // Run merge restore pass 1.
+        var stage1 = await primitive.StageRestoreAsync(manifest, item, capture.Payloads, target, new Dictionary<string, string>(), ct);
+        var xmlAfter1 = Encoding.UTF8.GetString(Assert.Single(stage1.FileWrites).ContentBytes);
+
+        // Apply pass 1 output back onto target and run merge restore pass 2 (idempotency check).
+        target.AddTextFile(targetXmlPath, xmlAfter1);
+        var stage2 = await primitive.StageRestoreAsync(manifest, item, capture.Payloads, target, new Dictionary<string, string>(), ct);
+        var xmlAfter2 = Encoding.UTF8.GetString(Assert.Single(stage2.FileWrites).ContentBytes);
+
+        foreach (var mergedXml in new[] { xmlAfter1, xmlAfter2 })
+        {
+            var doc = XDocument.Parse(mergedXml);
+            var entries = doc.Root!.Element("Entries")!.Elements("Entry").ToList();
+            Assert.Equal(2, entries.Count);
+            Assert.Equal("first-updated", entries[0].Value);
+            Assert.Equal("second-updated", entries[1].Value);
+
+            var items = doc.Root.Element("Items")!.Elements("Item").ToList();
+            Assert.Equal(2, items.Count);
+            Assert.Equal("true", items[0].Attribute("enabled")?.Value);
+            Assert.Equal("true", items[1].Attribute("enabled")?.Value);
+            Assert.Equal("alpha", items[0].Attribute("label")?.Value);
+            Assert.Equal("beta", items[1].Attribute("label")?.Value);
+
+            Assert.Equal("keep-me", doc.Root.Element("Other")?.Value);
+        }
+    }
+
     private static AdapterManifest CreateManifest(string id) => new()
     {
         SchemaVersion = 1,

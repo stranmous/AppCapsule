@@ -175,13 +175,7 @@ public sealed partial class XmlXPathPrimitive : IAdapterPrimitive
             }
             else
             {
-                var capturedDoc = XDocument.Parse(capturedXml, LoadOptions.PreserveWhitespace);
-                if (capturedDoc.Root is not null)
-                {
-                    StripScrubSentinels(capturedDoc.Root);
-                }
-
-                finalXml = RenderXml(capturedDoc, XmlDeclarationRegex().Match(capturedXml).Value);
+                finalXml = StripScrubbedSentinelsFromXml(capturedXml);
             }
 
             writes.Add(new StagedFileWrite(
@@ -199,6 +193,17 @@ public sealed partial class XmlXPathPrimitive : IAdapterPrimitive
         });
     }
 
+    internal static string StripScrubbedSentinelsFromXml(string capturedXml)
+    {
+        var capturedDoc = XDocument.Parse(capturedXml, LoadOptions.PreserveWhitespace);
+        if (capturedDoc.Root is not null)
+        {
+            StripScrubSentinels(capturedDoc.Root);
+        }
+
+        return RenderXml(capturedDoc, XmlDeclarationRegex().Match(capturedXml).Value);
+    }
+
     private static XElement? ExtractMatchedNodes(XDocument doc, IReadOnlyList<string> xpaths)
     {
         if (doc.Root is null)
@@ -212,6 +217,10 @@ public sealed partial class XmlXPathPrimitive : IAdapterPrimitive
         }
 
         var sparseRoot = new XElement(doc.Root.Name, doc.Root.Attributes().Where(static a => a.IsNamespaceDeclaration));
+        var sourceToSparse = new Dictionary<XElement, XElement>(ReferenceEqualityComparer.Instance)
+        {
+            [doc.Root] = sparseRoot
+        };
         var matchedAnything = false;
 
         foreach (var xpath in xpaths)
@@ -232,12 +241,13 @@ public sealed partial class XmlXPathPrimitive : IAdapterPrimitive
                 switch (obj)
                 {
                     case XElement element:
-                        MergeElementIntoSparseTree(sparseRoot, element);
+                        EnsureSparseElement(element, sourceToSparse, copyFullContent: true);
                         matchedAnything = true;
                         break;
 
                     case XAttribute attr when attr.Parent is not null:
-                        MergeAttributeIntoSparseTree(sparseRoot, attr);
+                        var owner = EnsureSparseElement(attr.Parent, sourceToSparse, copyFullContent: false);
+                        owner.SetAttributeValue(attr.Name, attr.Value);
                         matchedAnything = true;
                         break;
                 }
@@ -247,77 +257,77 @@ public sealed partial class XmlXPathPrimitive : IAdapterPrimitive
         return matchedAnything ? sparseRoot : null;
     }
 
-    private static void MergeElementIntoSparseTree(XElement sparseRoot, XElement matchedElement)
+    private static XElement EnsureSparseElement(
+        XElement sourceElement,
+        Dictionary<XElement, XElement> sourceToSparse,
+        bool copyFullContent)
     {
-        var chain = GetAncestorChainFromRoot(matchedElement);
+        var chain = GetAncestorChainFromRoot(sourceElement);
         if (chain.Count == 0)
         {
-            return;
+            return sourceElement;
         }
 
-        if (chain.Count == 1)
+        for (var i = 1; i < chain.Count; i++)
         {
-            // Matched the root element itself.
-            sparseRoot.ReplaceAll(matchedElement.Attributes(), matchedElement.Nodes());
-            return;
-        }
+            var srcNode = chain[i];
+            var isTargetLeaf = i == chain.Count - 1;
 
-        var parent = EnsureContainerChain(sparseRoot, chain, chain.Count - 1);
-        var cloned = new XElement(matchedElement);
-
-        var existing = FindMatchingSibling(parent, cloned);
-        if (existing is not null)
-        {
-            existing.ReplaceWith(cloned);
-        }
-        else
-        {
-            parent.Add(cloned);
-        }
-    }
-
-    private static void MergeAttributeIntoSparseTree(XElement sparseRoot, XAttribute matchedAttr)
-    {
-        var owner = matchedAttr.Parent!;
-        var chain = GetAncestorChainFromRoot(owner);
-        if (chain.Count == 0)
-        {
-            return;
-        }
-
-        var targetOwner = chain.Count == 1
-            ? sparseRoot
-            : EnsureContainerChain(sparseRoot, chain, chain.Count);
-
-        targetOwner.SetAttributeValue(matchedAttr.Name, matchedAttr.Value);
-    }
-
-    private static XElement EnsureContainerChain(XElement sparseRoot, List<XElement> chain, int depthExclusive)
-    {
-        var current = sparseRoot;
-        for (var i = 1; i < depthExclusive; i++)
-        {
-            var sourceAncestor = chain[i];
-            var match = FindMatchingContainer(current, sourceAncestor);
-            if (match is null)
+            if (sourceToSparse.TryGetValue(srcNode, out var existingSparse))
             {
-                match = new XElement(sourceAncestor.Name);
-                var identityAttr = GetIdentityAttribute(sourceAncestor);
-                if (identityAttr is not null)
+                if (isTargetLeaf && copyFullContent)
                 {
-                    match.SetAttributeValue(identityAttr.Name, identityAttr.Value);
+                    MergeElementRecursive(existingSparse, srcNode);
                 }
 
-                current.Add(match);
+                continue;
             }
 
-            current = match;
+            var parentSparse = sourceToSparse[chain[i - 1]];
+            if (isTargetLeaf && copyFullContent)
+            {
+                var fullClone = new XElement(srcNode);
+                parentSparse.Add(fullClone);
+                RegisterClonedSubtree(srcNode, fullClone, sourceToSparse);
+            }
+            else
+            {
+                var shell = CreateShellElement(srcNode);
+                parentSparse.Add(shell);
+                sourceToSparse[srcNode] = shell;
+            }
         }
 
-        return current;
+        return sourceToSparse[sourceElement];
     }
 
-    private static string MergeXmlDocuments(string targetXml, string capturedXml, IReadOnlyList<string> xpaths)
+    private static void RegisterClonedSubtree(
+        XElement sourceNode,
+        XElement clonedNode,
+        Dictionary<XElement, XElement> sourceToSparse)
+    {
+        sourceToSparse[sourceNode] = clonedNode;
+        using var srcEnum = sourceNode.Elements().GetEnumerator();
+        using var cloneEnum = clonedNode.Elements().GetEnumerator();
+        while (srcEnum.MoveNext() && cloneEnum.MoveNext())
+        {
+            RegisterClonedSubtree(srcEnum.Current, cloneEnum.Current, sourceToSparse);
+        }
+    }
+
+    private static XElement CreateShellElement(XElement sourceNode)
+    {
+        var shell = new XElement(sourceNode.Name);
+        var identityAttr = GetIdentityAttribute(sourceNode);
+        if (identityAttr is not null)
+        {
+            shell.SetAttributeValue(identityAttr.Name, identityAttr.Value);
+        }
+
+        return shell;
+    }
+
+    internal static string MergeXmlDocuments(string targetXml, string capturedXml, IReadOnlyList<string> xpaths)
     {
         var targetDoc = XDocument.Parse(targetXml, LoadOptions.PreserveWhitespace);
         var capturedDoc = XDocument.Parse(capturedXml, LoadOptions.None);
@@ -338,30 +348,67 @@ public sealed partial class XmlXPathPrimitive : IAdapterPrimitive
 
                 var capturedMatches = EvaluateXPathNodes(capturedDoc, xpath);
                 var targetMatches = EvaluateXPathNodes(targetDoc, xpath);
+                var targetElements = targetMatches.OfType<XElement>().ToList();
+                var targetAttributes = targetMatches.OfType<XAttribute>().ToList();
+
+                var unkeyedElementOrdinals = new Dictionary<XName, int>();
+                var unkeyedAttributeOrdinals = new Dictionary<XName, int>();
 
                 foreach (var capObj in capturedMatches)
                 {
                     if (capObj is XAttribute capAttr && capAttr.Parent is not null)
                     {
+                        var capParentIdAttr = GetIdentityAttribute(capAttr.Parent);
+                        var attrOrdinal = 0;
+                        if (capParentIdAttr is null)
+                        {
+                            attrOrdinal = unkeyedAttributeOrdinals.GetValueOrDefault(capAttr.Name);
+                            unkeyedAttributeOrdinals[capAttr.Name] = attrOrdinal + 1;
+                        }
+
                         if (string.Equals(capAttr.Value, SecretScanner.ScrubSentinel, StringComparison.Ordinal))
                         {
                             continue;
                         }
 
-                        var targetAttrMatch = targetMatches.OfType<XAttribute>().FirstOrDefault(a => a.Name == capAttr.Name);
+                        XAttribute? targetAttrMatch;
+                        if (capParentIdAttr is not null)
+                        {
+                            targetAttrMatch = targetAttributes.FirstOrDefault(a =>
+                                a.Name == capAttr.Name &&
+                                a.Parent is not null &&
+                                a.Parent.Name == capAttr.Parent.Name &&
+                                string.Equals(a.Parent.Attribute(capParentIdAttr.Name)?.Value, capParentIdAttr.Value, StringComparison.Ordinal));
+                        }
+                        else
+                        {
+                            var unkeyedTargets = targetAttributes
+                                .Where(a => a.Name == capAttr.Name &&
+                                            a.Parent is not null &&
+                                            GetIdentityAttribute(a.Parent) is null)
+                                .ToList();
+                            targetAttrMatch = attrOrdinal < unkeyedTargets.Count
+                                ? unkeyedTargets[attrOrdinal]
+                                : null;
+                        }
+
                         if (targetAttrMatch?.Parent is not null)
                         {
                             targetAttrMatch.Value = capAttr.Value;
                         }
                         else
                         {
-                            var ownerInTarget = EnsureTargetContainerFor(targetDoc.Root, capAttr.Parent);
+                            var ownerInTarget = ResolveOrEnsureTargetElement(targetDoc.Root, capAttr.Parent, createIfMissing: true)!;
                             ownerInTarget.SetAttributeValue(capAttr.Name, capAttr.Value);
                         }
                     }
                     else if (capObj is XElement capElement)
                     {
-                        ApplyCapturedElementToTarget(targetDoc.Root, targetMatches.OfType<XElement>().ToList(), capElement);
+                        ApplyCapturedElementToTarget(
+                            targetDoc.Root,
+                            targetElements,
+                            capElement,
+                            unkeyedElementOrdinals);
                     }
                 }
             }
@@ -378,7 +425,8 @@ public sealed partial class XmlXPathPrimitive : IAdapterPrimitive
     private static void ApplyCapturedElementToTarget(
         XElement targetRoot,
         List<XElement> targetMatches,
-        XElement capturedElement)
+        XElement capturedElement,
+        Dictionary<XName, int> unkeyedOrdinals)
     {
         if (capturedElement.Parent is null)
         {
@@ -394,16 +442,18 @@ public sealed partial class XmlXPathPrimitive : IAdapterPrimitive
                 t.Name == capturedElement.Name &&
                 string.Equals(t.Attribute(capIdAttr.Name)?.Value, capIdAttr.Value, StringComparison.Ordinal));
         }
-        else if (targetMatches.Count == 1 && targetMatches[0].Name == capturedElement.Name)
-        {
-            matchedTarget = targetMatches[0];
-        }
         else
         {
-            var parentInTarget = FindExistingContainerFor(targetRoot, capturedElement.Parent);
-            if (parentInTarget is not null)
+            var ordinal = unkeyedOrdinals.GetValueOrDefault(capturedElement.Name);
+            unkeyedOrdinals[capturedElement.Name] = ordinal + 1;
+
+            var unkeyedTargets = targetMatches
+                .Where(t => t.Name == capturedElement.Name && GetIdentityAttribute(t) is null)
+                .ToList();
+
+            if (ordinal < unkeyedTargets.Count)
             {
-                matchedTarget = FindMatchingSibling(parentInTarget, capturedElement);
+                matchedTarget = unkeyedTargets[ordinal];
             }
         }
 
@@ -413,7 +463,7 @@ public sealed partial class XmlXPathPrimitive : IAdapterPrimitive
             return;
         }
 
-        var targetParent = EnsureTargetContainerFor(targetRoot, capturedElement.Parent);
+        var targetParent = ResolveOrEnsureTargetElement(targetRoot, capturedElement.Parent, createIfMissing: true)!;
         var cloned = new XElement(capturedElement);
         StripScrubSentinels(cloned);
         if (cloned.HasAttributes || cloned.HasElements || !string.IsNullOrEmpty(cloned.Value))
@@ -446,9 +496,27 @@ public sealed partial class XmlXPathPrimitive : IAdapterPrimitive
             return;
         }
 
+        var unkeyedCounters = new Dictionary<XName, int>();
         foreach (var capChild in capturedChildren)
         {
-            var existingTargetChild = FindMatchingSibling(targetElement, capChild);
+            var idAttr = GetIdentityAttribute(capChild);
+            XElement? existingTargetChild;
+
+            if (idAttr is not null)
+            {
+                existingTargetChild = targetElement.Elements(capChild.Name).FirstOrDefault(e =>
+                    string.Equals(e.Attribute(idAttr.Name)?.Value, idAttr.Value, StringComparison.Ordinal));
+            }
+            else
+            {
+                var idx = unkeyedCounters.GetValueOrDefault(capChild.Name);
+                unkeyedCounters[capChild.Name] = idx + 1;
+                var unkeyedTargets = targetElement.Elements(capChild.Name)
+                    .Where(static e => GetIdentityAttribute(e) is null)
+                    .ToList();
+                existingTargetChild = idx < unkeyedTargets.Count ? unkeyedTargets[idx] : null;
+            }
+
             if (existingTargetChild is not null)
             {
                 MergeElementRecursive(existingTargetChild, capChild);
@@ -457,28 +525,51 @@ public sealed partial class XmlXPathPrimitive : IAdapterPrimitive
             {
                 var cloned = new XElement(capChild);
                 StripScrubSentinels(cloned);
-                targetElement.Add(cloned);
+                if (cloned.HasAttributes || cloned.HasElements || !string.IsNullOrEmpty(cloned.Value))
+                {
+                    targetElement.Add(cloned);
+                }
             }
         }
     }
 
-    private static XElement EnsureTargetContainerFor(XElement targetRoot, XElement sourceContainer)
+    private static XElement? ResolveOrEnsureTargetElement(
+        XElement targetRoot,
+        XElement sourceElement,
+        bool createIfMissing)
     {
-        var chain = GetAncestorChainFromRoot(sourceContainer);
+        var chain = GetAncestorChainFromRoot(sourceElement);
         var current = targetRoot;
+
         for (var i = 1; i < chain.Count; i++)
         {
-            var node = chain[i];
-            var next = FindMatchingContainer(current, node);
+            var capNode = chain[i];
+            var capParent = chain[i - 1];
+            var idAttr = GetIdentityAttribute(capNode);
+            XElement? next;
+
+            if (idAttr is not null)
+            {
+                next = current.Elements(capNode.Name).FirstOrDefault(e =>
+                    string.Equals(e.Attribute(idAttr.Name)?.Value, idAttr.Value, StringComparison.Ordinal));
+            }
+            else
+            {
+                var unkeyedIndex = GetUnkeyedSameNameIndex(capParent, capNode);
+                var targetUnkeyed = current.Elements(capNode.Name)
+                    .Where(static e => GetIdentityAttribute(e) is null)
+                    .ToList();
+                next = unkeyedIndex < targetUnkeyed.Count ? targetUnkeyed[unkeyedIndex] : null;
+            }
+
             if (next is null)
             {
-                next = new XElement(node.Name);
-                var idAttr = GetIdentityAttribute(node);
-                if (idAttr is not null)
+                if (!createIfMissing)
                 {
-                    next.SetAttributeValue(idAttr.Name, idAttr.Value);
+                    return null;
                 }
 
+                next = CreateShellElement(capNode);
                 current.Add(next);
             }
 
@@ -488,47 +579,25 @@ public sealed partial class XmlXPathPrimitive : IAdapterPrimitive
         return current;
     }
 
-    private static XElement? FindExistingContainerFor(XElement targetRoot, XElement sourceContainer)
+    private static int GetUnkeyedSameNameIndex(XElement parent, XElement targetChild)
     {
-        var chain = GetAncestorChainFromRoot(sourceContainer);
-        var current = targetRoot;
-        for (var i = 1; i < chain.Count; i++)
+        var index = 0;
+        foreach (var sibling in parent.Elements(targetChild.Name))
         {
-            var next = FindMatchingContainer(current, chain[i]);
-            if (next is null)
+            if (GetIdentityAttribute(sibling) is not null)
             {
-                return null;
+                continue;
             }
 
-            current = next;
+            if (ReferenceEquals(sibling, targetChild))
+            {
+                return index;
+            }
+
+            index++;
         }
 
-        return current;
-    }
-
-    private static XElement? FindMatchingContainer(XElement parent, XElement template)
-    {
-        var idAttr = GetIdentityAttribute(template);
-        if (idAttr is not null)
-        {
-            return parent.Elements(template.Name).FirstOrDefault(e =>
-                string.Equals(e.Attribute(idAttr.Name)?.Value, idAttr.Value, StringComparison.Ordinal));
-        }
-
-        return parent.Elements(template.Name).FirstOrDefault();
-    }
-
-    private static XElement? FindMatchingSibling(XElement parent, XElement candidate)
-    {
-        var idAttr = GetIdentityAttribute(candidate);
-        if (idAttr is not null)
-        {
-            return parent.Elements(candidate.Name).FirstOrDefault(e =>
-                string.Equals(e.Attribute(idAttr.Name)?.Value, idAttr.Value, StringComparison.Ordinal));
-        }
-
-        var sameNameElements = parent.Elements(candidate.Name).ToList();
-        return sameNameElements.Count == 1 ? sameNameElements[0] : null;
+        return index;
     }
 
     private static XAttribute? GetIdentityAttribute(XElement element)

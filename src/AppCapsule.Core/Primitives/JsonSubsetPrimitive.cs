@@ -155,25 +155,16 @@ public sealed class JsonSubsetPrimitive : IAdapterPrimitive
                 unresolvedVolumes,
                 PathRepresentation.JsonEscaped);
 
-            string finalJson;
-            if (item.EffectiveRestoreMode == RestoreMode.Merge && targetSource.FileExists(targetPath))
-            {
-                string targetJsonc;
-                using (var stream = targetSource.OpenRead(targetPath))
-                {
-                    targetJsonc = PrimitiveSupport.ReadAllTextDetectEncoding(stream, out _);
-                }
-
-                finalJson = JsoncSpanPatcher.Patch(targetJsonc, capturedJson);
-            }
-            else
-            {
-                finalJson = JsoncSpanPatcher.StripScrubbedSentinels(capturedJson);
-            }
+            var outputBytes = PrimitiveSupport.StageTextPayload(
+                capturedJson,
+                SemanticFormat.Json,
+                targetPath,
+                targetSource,
+                item.EffectiveRestoreMode);
 
             writes.Add(new StagedFileWrite(
                 targetPath,
-                Encoding.UTF8.GetBytes(finalJson),
+                outputBytes,
                 payload.LogicalPath,
                 item.EffectiveRestoreMode));
         }

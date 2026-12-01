@@ -134,24 +134,12 @@ public sealed class IniSectionPrimitive : IAdapterPrimitive
                 volumeRoots,
                 unresolvedVolumes);
 
-            byte[] outputBytes;
-            if (item.EffectiveRestoreMode == RestoreMode.Merge && targetSource.FileExists(targetPath))
-            {
-                string targetIni;
-                bool preferUtf16Le;
-                using (var stream = targetSource.OpenRead(targetPath))
-                {
-                    targetIni = PrimitiveSupport.ReadAllTextDetectEncoding(stream, out preferUtf16Le);
-                }
-
-                var merged = MergeIniPreservingComments(targetIni, capturedIni);
-                outputBytes = PrimitiveSupport.EncodeTargetText(merged, preferUtf16Le);
-            }
-            else
-            {
-                var stripped = StripScrubbedIniEntries(capturedIni);
-                outputBytes = Encoding.UTF8.GetBytes(stripped);
-            }
+            var outputBytes = PrimitiveSupport.StageTextPayload(
+                capturedIni,
+                SemanticFormat.Ini,
+                targetPath,
+                targetSource,
+                item.EffectiveRestoreMode);
 
             writes.Add(new StagedFileWrite(
                 targetPath,
@@ -222,7 +210,7 @@ public sealed class IniSectionPrimitive : IAdapterPrimitive
         return sb.ToString();
     }
 
-    private static string MergeIniPreservingComments(string targetIni, string capturedIni)
+    internal static string MergeIniPreservingComments(string targetIni, string capturedIni)
     {
         var captured = ParseOrderedIni(capturedIni);
         var newline = targetIni.Contains("\r\n", StringComparison.Ordinal) ? "\r\n" : "\n";
@@ -363,7 +351,7 @@ public sealed class IniSectionPrimitive : IAdapterPrimitive
         return string.Join(newline, outputLines) + (targetIni.EndsWith('\n') ? newline : string.Empty);
     }
 
-    private static string StripScrubbedIniEntries(string capturedIni)
+    internal static string StripScrubbedIniEntries(string capturedIni)
     {
         var parsed = ParseOrderedIni(capturedIni);
         var sb = new StringBuilder(capturedIni.Length);
