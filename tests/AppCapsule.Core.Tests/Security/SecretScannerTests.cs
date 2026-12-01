@@ -204,4 +204,86 @@ public sealed class SecretScannerTests
         Assert.False(pngResult.ContainsRawPrivateKey);
         Assert.Empty(pngResult.Findings);
     }
+
+    [Fact]
+    public void ScanAndScrubStructuredText_XmlKeyValueWithPemPrivateKey_FlagsIsRawPrivateKey()
+    {
+        const string xml = """
+            <Config>
+              <add key="private_key" value="-----BEGIN OPENSSH PRIVATE KEY-----&#10;b3BlbnNzaC1rZXktdjE=-----END OPENSSH PRIVATE KEY-----" />
+              <Setting name="private_key">-----BEGIN RSA PRIVATE KEY-----
+            MIIEowIBAAKCAQEA
+            -----END RSA PRIVATE KEY-----</Setting>
+            </Config>
+            """;
+
+        var result = new SecretScanner().ScanAndScrubStructuredText(xml, SecretScanFormat.Xml);
+
+        Assert.True(result.WasModified);
+        Assert.True(result.ContainsRawPrivateKey);
+        Assert.Equal(2, result.Findings.Count);
+        Assert.All(result.Findings, finding =>
+        {
+            Assert.True(finding.IsRawPrivateKey);
+            Assert.Equal("PemPrivateKey", finding.RuleName);
+        });
+        Assert.Contains($"value=\"{SecretScanner.ScrubSentinel}\"", result.ScrubbedText, StringComparison.Ordinal);
+        Assert.Contains($"<Setting name=\"private_key\">{SecretScanner.ScrubSentinel}</Setting>", result.ScrubbedText, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void ScanAndScrubStructuredText_PreservesNonBase64V10PathsAndUrls_WhileScrubbingChromiumTokens()
+    {
+        var scanner = new SecretScanner();
+
+        const string json = """
+            {
+              "relPath": "v10\\settings.json",
+              "apiRoute": "v10/api/users",
+              "apiV2Route": "v10/api/v2/users",
+              "apiV2ListRoute": "v10/api/v2/users/lists/",
+              "apiLongRoute": "v10/api/users/list",
+              "apiLowerRoute": "v10/api/users/list/",
+              "kebabTag": "v10-release-notes",
+              "realV10": "v10AbCdEfGhIjKlMnOpQr==",
+              "realV11": "v11AbCdEfGhIjKlMnOpQr==",
+              "realV20": "v20ZyXwVuTsRqPoNmLkJi==",
+              "realV10Slash": "v10/9fK2mP8qR1sT4uV7wXyzA==",
+              "realV10Url": "v10_aB-cDeFgHiJkLmNoPqR",
+              "b64Wrapped": "djEwAQIDBAUGBwgJCgsMDQ=="
+            }
+            """;
+
+        var jsonResult = scanner.ScanAndScrubStructuredText(json, SecretScanFormat.Json);
+
+        Assert.True(jsonResult.WasModified);
+        Assert.Equal(6, jsonResult.Findings.Count);
+        Assert.Contains("\"relPath\": \"v10\\\\settings.json\"", jsonResult.ScrubbedText, StringComparison.Ordinal);
+        Assert.Contains("\"apiRoute\": \"v10/api/users\"", jsonResult.ScrubbedText, StringComparison.Ordinal);
+        Assert.Contains("\"apiV2Route\": \"v10/api/v2/users\"", jsonResult.ScrubbedText, StringComparison.Ordinal);
+        Assert.Contains("\"apiV2ListRoute\": \"v10/api/v2/users/lists/\"", jsonResult.ScrubbedText, StringComparison.Ordinal);
+        Assert.Contains("\"apiLongRoute\": \"v10/api/users/list\"", jsonResult.ScrubbedText, StringComparison.Ordinal);
+        Assert.Contains("\"apiLowerRoute\": \"v10/api/users/list/\"", jsonResult.ScrubbedText, StringComparison.Ordinal);
+        Assert.Contains("\"kebabTag\": \"v10-release-notes\"", jsonResult.ScrubbedText, StringComparison.Ordinal);
+        Assert.Contains($"\"realV10\": \"{SecretScanner.ScrubSentinel}\"", jsonResult.ScrubbedText, StringComparison.Ordinal);
+        Assert.Contains($"\"realV11\": \"{SecretScanner.ScrubSentinel}\"", jsonResult.ScrubbedText, StringComparison.Ordinal);
+        Assert.Contains($"\"realV20\": \"{SecretScanner.ScrubSentinel}\"", jsonResult.ScrubbedText, StringComparison.Ordinal);
+        Assert.Contains($"\"realV10Slash\": \"{SecretScanner.ScrubSentinel}\"", jsonResult.ScrubbedText, StringComparison.Ordinal);
+        Assert.Contains($"\"realV10Url\": \"{SecretScanner.ScrubSentinel}\"", jsonResult.ScrubbedText, StringComparison.Ordinal);
+        Assert.Contains($"\"b64Wrapped\": \"{SecretScanner.ScrubSentinel}\"", jsonResult.ScrubbedText, StringComparison.Ordinal);
+
+        const string plain = """
+            route=v10/api/users
+            path=v10\settings.json
+            cipher=v10AbCdEfGhIjKlMnOpQr==
+            dpapi=AQAAANCMnd8BFdERjHoAwE/Cl+sBAAAA
+            """;
+        var plainResult = scanner.ScanAndScrubStructuredText(plain, SecretScanFormat.PlainText);
+        Assert.True(plainResult.WasModified);
+        Assert.Equal(2, plainResult.Findings.Count);
+        Assert.Contains("route=v10/api/users", plainResult.ScrubbedText, StringComparison.Ordinal);
+        Assert.Contains(@"path=v10\settings.json", plainResult.ScrubbedText, StringComparison.Ordinal);
+        Assert.Contains($"cipher={SecretScanner.ScrubSentinel}", plainResult.ScrubbedText, StringComparison.Ordinal);
+        Assert.Contains($"dpapi={SecretScanner.ScrubSentinel}", plainResult.ScrubbedText, StringComparison.Ordinal);
+    }
 }

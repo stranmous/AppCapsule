@@ -1,4 +1,5 @@
 using System.Text;
+using System.Text.Json;
 using System.Text.RegularExpressions;
 using AppCapsule.Core.Vault;
 
@@ -14,6 +15,11 @@ public sealed partial class VolumeRemapper
         @"\{\{(?<token>APPDATA|LOCALAPPDATA|USERPROFILE|PROGRAMDATA|PROGRAMFILES|PROGRAMFILESX86|VOLUME:(?<vol>[^}\r\n]+)|FOREIGN_VOLUME:(?<fvol>[^}\r\n]+))\}\}",
         RegexOptions.CultureInvariant)]
     private static partial Regex TokenRegex();
+
+    [GeneratedRegex(
+        @"""[^""\\]*(?:\\.[^""\\]*)*""\s*:\s*""[^""]*$",
+        RegexOptions.CultureInvariant)]
+    private static partial Regex JsonPropertyValuePrefixRegex();
 
     /// <summary>
     /// Matches each source volume alias to a target fixed volume in strict priority order:
@@ -92,6 +98,7 @@ public sealed partial class VolumeRemapper
         }
 
         var output = new StringBuilder(tokenizedContent.Length + 64);
+        var jsonContext = new LazyJsonStringLookup(tokenizedContent);
         var cursor = 0;
 
         foreach (Match match in matches)
@@ -111,22 +118,26 @@ public sealed partial class VolumeRemapper
             var hasFileUriPrefixBefore = HasFileUriPrefixBefore(tokenizedContent, match.Index);
             var afterTokenIndex = match.Index + match.Length;
             var style = preserveStyle == PathRepresentation.AutoDetect
-                ? DetectStyle(tokenizedContent, match.Index, afterTokenIndex, hasFileUriPrefixBefore)
+                ? DetectStyle(tokenizedContent, match.Index, afterTokenIndex, hasFileUriPrefixBefore, ref jsonContext)
                 : preserveStyle;
 
             output.Append(tokenizedContent, cursor, match.Index - cursor);
-
-            if (style == PathRepresentation.FileUri && !hasFileUriPrefixBefore)
-            {
-                output.Append(PathTokenConventions.FileUriPrefix);
-            }
 
             var tailEnd = preserveStyle == PathRepresentation.AutoDetect
                 ? afterTokenIndex
                 : FindPathTailEnd(tokenizedContent, afterTokenIndex);
 
             var hasAttachedSeparator = HasPathSeparatorAt(tokenizedContent, afterTokenIndex, style == PathRepresentation.JsonEscaped);
-            output.Append(FormatRootForStyle(rawRoot, style, trimTrailingDriveSeparator: hasAttachedSeparator));
+            var formattedRoot = FormatRootForStyle(rawRoot, style, trimTrailingDriveSeparator: hasAttachedSeparator);
+
+            if (style == PathRepresentation.FileUri && !hasFileUriPrefixBefore)
+            {
+                output.Append(formattedRoot.StartsWith("//", StringComparison.Ordinal)
+                    ? "file:"
+                    : PathTokenConventions.FileUriPrefix);
+            }
+
+            output.Append(formattedRoot);
 
             if (tailEnd > afterTokenIndex)
             {
@@ -332,7 +343,8 @@ public sealed partial class VolumeRemapper
         string content,
         int tokenStart,
         int afterTokenIndex,
-        bool hasFileUriPrefixBefore)
+        bool hasFileUriPrefixBefore,
+        ref LazyJsonStringLookup jsonContext)
     {
         if (hasFileUriPrefixBefore)
         {
@@ -380,7 +392,7 @@ public sealed partial class VolumeRemapper
             }
         }
 
-        if (IsInsideJsonStringLiteral(content, tokenStart))
+        if (jsonContext.IsInsideJsonStringLiteral(tokenStart))
         {
             return PathRepresentation.JsonEscaped;
         }
@@ -406,33 +418,131 @@ public sealed partial class VolumeRemapper
         return PathRepresentation.WindowsBackslash;
     }
 
-    private static bool IsInsideJsonStringLiteral(string content, int tokenStart)
+    private struct LazyJsonStringLookup(string content)
     {
-        var lineStart = content.LastIndexOf('\n', Math.Max(0, tokenStart - 1)) + 1;
-        var lineEnd = content.IndexOf('\n', tokenStart);
-        if (lineEnd < 0)
-        {
-            lineEnd = content.Length;
-        }
+        private bool _initialized;
+        private int _bomOffset;
+        private List<(int Start, int End)>? _documentStringSpans;
 
-        var beforeOnLine = content.AsSpan(lineStart, tokenStart - lineStart);
-        var afterOnLine = content.AsSpan(tokenStart, lineEnd - tokenStart);
-
-        var hasOpeningQuote = beforeOnLine.Contains('"') && afterOnLine.Contains('"');
-        if (!hasOpeningQuote)
+        public bool IsInsideJsonStringLiteral(int tokenStart)
         {
+            EnsureInitialized();
+
+            if (_documentStringSpans is not null)
+            {
+                if (tokenStart < _bomOffset)
+                {
+                    return false;
+                }
+
+                var byteOffset = Encoding.UTF8.GetByteCount(content.AsSpan(_bomOffset, tokenStart - _bomOffset));
+                foreach (var (start, end) in _documentStringSpans)
+                {
+                    if (byteOffset > start && byteOffset < end)
+                    {
+                        return true;
+                    }
+                }
+
+                return false;
+            }
+
+            var lineStart = content.LastIndexOf('\n', Math.Max(0, tokenStart - 1)) + 1;
+            var lineEnd = content.IndexOf('\n', tokenStart);
+            if (lineEnd < 0)
+            {
+                lineEnd = content.Length;
+            }
+
+            var beforeOnLine = content.AsSpan(lineStart, tokenStart - lineStart);
+            var afterOnLine = content.AsSpan(tokenStart, lineEnd - tokenStart);
+
+            if (!beforeOnLine.Contains('"') || !afterOnLine.Contains('"'))
+            {
+                return false;
+            }
+
+            if (JsonPropertyValuePrefixRegex().IsMatch(beforeOnLine))
+            {
+                return true;
+            }
+
+            var jsonCandidateOffset = beforeOnLine.IndexOfAny('{', '[');
+            if (jsonCandidateOffset >= 0)
+            {
+                var lineSlice = content.AsSpan(lineStart + jsonCandidateOffset, lineEnd - (lineStart + jsonCandidateOffset));
+                if (TryCollectJsonStringSpans(lineSlice, out var lineSpans))
+                {
+                    var localTokenOffset = tokenStart - (lineStart + jsonCandidateOffset);
+                    var localByteOffset = Encoding.UTF8.GetByteCount(lineSlice[..localTokenOffset]);
+                    foreach (var (start, end) in lineSpans)
+                    {
+                        if (localByteOffset > start && localByteOffset < end)
+                        {
+                            return true;
+                        }
+                    }
+                }
+            }
+
             return false;
         }
 
-        // JSON key-value ("key": "{{TOKEN}}") or JSON document root ('{' / '[')
-        if (beforeOnLine.Contains("\":", StringComparison.Ordinal) ||
-            beforeOnLine.Contains("\" :", StringComparison.Ordinal))
+        private void EnsureInitialized()
         {
-            return true;
+            if (_initialized)
+            {
+                return;
+            }
+
+            _initialized = true;
+            _bomOffset = content.Length > 0 && content[0] == '\uFEFF' ? 1 : 0;
+            var slice = content.AsSpan(_bomOffset);
+            if (TryCollectJsonStringSpans(slice, out var spans))
+            {
+                _documentStringSpans = spans;
+            }
         }
 
-        var trimmed = content.AsSpan().TrimStart();
-        return !trimmed.IsEmpty && (trimmed[0] == '{' || trimmed[0] == '[');
+        private static bool TryCollectJsonStringSpans(
+            ReadOnlySpan<char> jsonChars,
+            out List<(int Start, int End)> spans)
+        {
+            var trimmed = jsonChars.TrimStart();
+            if (trimmed.IsEmpty || (trimmed[0] != '{' && trimmed[0] != '['))
+            {
+                spans = [];
+                return false;
+            }
+
+            var utf8Bytes = Encoding.UTF8.GetBytes(jsonChars.ToArray());
+            var options = new JsonReaderOptions
+            {
+                CommentHandling = JsonCommentHandling.Skip,
+                AllowTrailingCommas = true
+            };
+
+            var collected = new List<(int Start, int End)>();
+            try
+            {
+                var reader = new Utf8JsonReader(utf8Bytes, options);
+                while (reader.Read())
+                {
+                    if (reader.TokenType == JsonTokenType.String)
+                    {
+                        collected.Add((checked((int)reader.TokenStartIndex), checked((int)reader.BytesConsumed)));
+                    }
+                }
+
+                spans = collected;
+                return collected.Count > 0;
+            }
+            catch (JsonException)
+            {
+                spans = [];
+                return false;
+            }
+        }
     }
 
     private static bool HasPathSeparatorAt(string content, int index, bool checkJsonEscaped)
@@ -565,9 +675,7 @@ public sealed partial class VolumeRemapper
         }
         else
         {
-            // Collapse any accidental JSON double-backslashes to single Windows backslashes first.
-            var singleBackslash = PathTokenConventions.NormalizeSeparatorsToSingleBackslash(trimmed.Replace(@"\\", @"\", StringComparison.Ordinal));
-            normalized = singleBackslash.TrimEnd('\\');
+            normalized = NormalizeTargetRootToWindowsBackslash(trimmed);
         }
 
         return style switch
@@ -578,6 +686,19 @@ public sealed partial class VolumeRemapper
             PathRepresentation.FileUri => normalized.Replace('\\', '/'),
             _ => normalized
         };
+    }
+
+    private static string NormalizeTargetRootToWindowsBackslash(string trimmed)
+    {
+        var isNativeUnc = !trimmed.StartsWith(@"\\\\", StringComparison.Ordinal) &&
+                          (trimmed.StartsWith(@"\\", StringComparison.Ordinal) ||
+                           trimmed.StartsWith(@"//", StringComparison.Ordinal));
+
+        var candidate = isNativeUnc
+            ? trimmed
+            : trimmed.Replace(@"\\", @"\", StringComparison.Ordinal);
+
+        return PathTokenConventions.NormalizeSeparatorsToSingleBackslash(candidate).TrimEnd('\\');
     }
 
     private static void AppendReformattedTail(

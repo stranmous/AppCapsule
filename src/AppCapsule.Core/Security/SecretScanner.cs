@@ -66,7 +66,7 @@ public sealed partial class SecretScanner
     private static partial Regex PemPrivateKeyBlockRegex();
 
     [GeneratedRegex(
-        @"(?<![A-Za-z0-9+/=_-])(?:AQAAANCMnd8BFdERjHoAwE/Cl\+[stuv=]|AQAAANCMnd8BFdERjHoAwE_Cl-[stuv=]|RFBBUEkBAAAA0Iyd3wEV0RGMegDAT8KX6[wxyz])[A-Za-z0-9+/=_-]*",
+        @"(?<![A-Za-z0-9+/_-])(?:AQAAANCMnd8BFdERjHoAwE/Cl\+[stuv=]|AQAAANCMnd8BFdERjHoAwE_Cl-[stuv=]|RFBBUEkBAAAA0Iyd3wEV0RGMegDAT8KX6[wxyz])[A-Za-z0-9+/=_-]*",
         RegexOptions.CultureInvariant)]
     private static partial Regex DpapiBase64Regex();
 
@@ -76,12 +76,7 @@ public sealed partial class SecretScanner
     private static partial Regex DpapiHexRegex();
 
     [GeneratedRegex(
-        @"^v(?:10|11|20)(?:\.\d+)+(?:[-+][A-Za-z0-9._-]+)?$|^v(?:10|11|20)-(?:alpha|beta|rc|preview|dev|latest|dark|light)(?:[-.][A-Za-z0-9._-]+)?$",
-        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
-    private static partial Regex SemverLikeVersionRegex();
-
-    [GeneratedRegex(
-        @"(?<![A-Za-z0-9+/=_-])v(?:10|11|20)[A-Za-z0-9+/=_-]{8,}",
+        @"(?<![A-Za-z0-9+/_-])v(?:10|11|20)[A-Za-z0-9+/=_-]{8,}",
         RegexOptions.CultureInvariant)]
     private static partial Regex InlineChromiumTokenRegex();
 
@@ -408,29 +403,27 @@ public sealed partial class SecretScanner
             if (keyAttr is not null &&
                 SensitiveKeyNameRegex().IsMatch(keyAttr.Value))
             {
-                if (valueAttr is not null &&
-                    !string.IsNullOrWhiteSpace(valueAttr.Value) &&
-                    !string.Equals(valueAttr.Value.Trim(), ScrubSentinel, StringComparison.Ordinal))
+                if (valueAttr is not null && !string.IsNullOrWhiteSpace(valueAttr.Value))
                 {
-                    valueAttr.Value = ScrubSentinel;
-                    modified = true;
-                    findings.Add(new SecretFinding(
-                        $"{elementLocation}[@{valueAttr.Name.LocalName}]",
-                        "SensitiveKeyName",
-                        $"Sensitive key '{keyAttr.Value}' scrubbed.",
-                        IsRawPrivateKey: false));
+                    if (TryClassifyValue(valueAttr.Value, keyAttr.Value, out var ruleName, out var description, out var isRawPrivateKey))
+                    {
+                        valueAttr.Value = ScrubSentinel;
+                        modified = true;
+                        findings.Add(new SecretFinding(
+                            $"{elementLocation}[@{valueAttr.Name.LocalName}]",
+                            ruleName,
+                            description,
+                            isRawPrivateKey));
+                    }
                 }
-                else if (!element.HasElements &&
-                         !string.IsNullOrWhiteSpace(element.Value) &&
-                         !string.Equals(element.Value.Trim(), ScrubSentinel, StringComparison.Ordinal))
+                else if (!element.HasElements && !string.IsNullOrWhiteSpace(element.Value))
                 {
-                    element.Value = ScrubSentinel;
-                    modified = true;
-                    findings.Add(new SecretFinding(
-                        elementLocation,
-                        "SensitiveKeyName",
-                        $"Sensitive key '{keyAttr.Value}' scrubbed.",
-                        IsRawPrivateKey: false));
+                    if (TryClassifyValue(element.Value, keyAttr.Value, out var ruleName, out var description, out var isRawPrivateKey))
+                    {
+                        element.Value = ScrubSentinel;
+                        modified = true;
+                        findings.Add(new SecretFinding(elementLocation, ruleName, description, isRawPrivateKey));
+                    }
                 }
             }
 
@@ -679,7 +672,7 @@ public sealed partial class SecretScanner
         {
             updated = InlineChromiumTokenRegex().Replace(updated, match =>
             {
-                if (SemverLikeVersionRegex().IsMatch(match.Value))
+                if (!IsChromiumSafeStorageString(match.Value))
                 {
                     return match.Value;
                 }
@@ -857,14 +850,9 @@ public sealed partial class SecretScanner
         if ((value.StartsWith("v10", StringComparison.Ordinal) ||
              value.StartsWith("v11", StringComparison.Ordinal) ||
              value.StartsWith("v20", StringComparison.Ordinal)) &&
-            value.Length >= 10 &&
-            !SemverLikeVersionRegex().IsMatch(value))
+            IsChromiumPayloadSuffix(value.AsSpan(3)))
         {
-            var suffix = value.AsSpan(3);
-            if (!suffix.Contains(' '))
-            {
-                return true;
-            }
+            return true;
         }
 
         if (TryDecodeBase64Flexible(value, minByteLength: 10, out var decoded))
@@ -877,6 +865,110 @@ public sealed partial class SecretScanner
         }
 
         return false;
+    }
+
+    private static bool IsChromiumPayloadSuffix(ReadOnlySpan<char> suffix)
+    {
+        if (suffix.Length < 10)
+        {
+            return false;
+        }
+
+        var hasPlusOrSlash = false;
+        var hasDashOrUnderscore = false;
+        var hasUppercase = false;
+        var hasDigit = false;
+        var hasSlash = false;
+        var paddingCount = 0;
+
+        for (var i = 0; i < suffix.Length; i++)
+        {
+            var ch = suffix[i];
+            if (ch == '=')
+            {
+                paddingCount++;
+                if (paddingCount > 2)
+                {
+                    return false;
+                }
+
+                continue;
+            }
+
+            if (paddingCount > 0)
+            {
+                return false;
+            }
+
+            if (char.IsAsciiLetterUpper(ch))
+            {
+                hasUppercase = true;
+                continue;
+            }
+
+            if (char.IsAsciiDigit(ch))
+            {
+                hasDigit = true;
+                continue;
+            }
+
+            if (char.IsAsciiLetterLower(ch))
+            {
+                continue;
+            }
+
+            if (ch is '+' or '/')
+            {
+                hasPlusOrSlash = true;
+                if (ch == '/')
+                {
+                    hasSlash = true;
+                }
+
+                continue;
+            }
+
+            if (ch is '-' or '_')
+            {
+                hasDashOrUnderscore = true;
+                continue;
+            }
+
+            return false;
+        }
+
+        // Reject mixed standard Base64 (+/) and Base64Url (-_) alphabets.
+        if (hasPlusOrSlash && hasDashOrUnderscore)
+        {
+            return false;
+        }
+
+        if (hasSlash)
+        {
+            // When '/' appears, require strict RFC 4648 padded Base64 and non-prose entropy
+            // so relative URL paths like "v10/api/v2/users" never trigger.
+            if (suffix.Length < 16 || suffix.Length % 4 != 0)
+            {
+                return false;
+            }
+
+            if (!hasUppercase && !suffix.Contains('+') && paddingCount == 0)
+            {
+                return false;
+            }
+
+            var buffer = new byte[(suffix.Length / 4) * 3];
+            return Convert.TryFromBase64Chars(suffix, buffer, out var bytesWritten) && bytesWritten >= 10;
+        }
+
+        // Reject lowercase kebab-case tags like "v10-release-notes" when no digits, uppercase, or '_' exist.
+        if (suffix[0] == '-' && !hasUppercase && !hasDigit && !suffix.Contains('_'))
+        {
+            return false;
+        }
+
+        var candidate = suffix.ToString();
+        return TryDecodeBase64Flexible(candidate, minByteLength: 7, out _);
     }
 
     private static bool IsBinaryChromiumPrefix(ReadOnlySpan<byte> rawBytes, string? text)
@@ -903,7 +995,7 @@ public sealed partial class SecretScanner
 
     private static bool TryDecodeBase64Flexible(string value, int minByteLength, out byte[] decoded)
     {
-        if (value.Length < 12 || value.Contains(' ') || value.Contains('\n'))
+        if (value.Length < 8 || value.Contains(' ') || value.Contains('\n'))
         {
             decoded = [];
             return false;

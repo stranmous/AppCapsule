@@ -262,4 +262,76 @@ public sealed class PathTokenizerTests
         Assert.Equal(@"X:\", resolvedPlan.ResolvedRoots["Games"]);
         Assert.Equal(@"Z:\RestoredArchive", resolvedPlan.ResolvedRoots["Archive"]);
     }
+
+    [Fact]
+    public void DetokenizeText_UncVolumeRoot_PreservesLeadingDoubleBackslashAcrossStyles()
+    {
+        var remapper = new VolumeRemapper();
+        var targetFolders = CreateTargetFolders();
+        var uncRoots = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["Media"] = @"\\nas\Media"
+        };
+
+        Assert.Equal(
+            @"\\nas\Media\Assets\overlay.png",
+            remapper.DetokenizeText(@"{{VOLUME:Media}}\Assets\overlay.png", targetFolders, uncRoots, PathRepresentation.AutoDetect));
+
+        Assert.Equal(
+            @"\\nas\Media\Assets\overlay.png",
+            remapper.DetokenizeText("{{VOLUME:Media}}/Assets/overlay.png", targetFolders, uncRoots, PathRepresentation.WindowsBackslash));
+
+        Assert.Equal(
+            @"\\\\nas\\Media\\Assets\\overlay.png",
+            remapper.DetokenizeText("{{VOLUME:Media}}/Assets/overlay.png", targetFolders, uncRoots, PathRepresentation.JsonEscaped));
+
+        Assert.Equal(
+            "//nas/Media/Assets/overlay.png",
+            remapper.DetokenizeText("{{VOLUME:Media}}/Assets/overlay.png", targetFolders, uncRoots, PathRepresentation.ForwardSlash));
+
+        Assert.Equal(
+            "file://nas/Media/Assets/overlay.png",
+            remapper.DetokenizeText("{{VOLUME:Media}}/Assets/overlay.png", targetFolders, uncRoots, PathRepresentation.FileUri));
+
+        // JSON-escaped UNC root input must also normalize cleanly without quadruple backslashes.
+        var jsonEscapedUncRoots = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["Media"] = @"\\\\nas\\Media"
+        };
+        Assert.Equal(
+            @"\\nas\Media\Assets\overlay.png",
+            remapper.DetokenizeText("{{VOLUME:Media}}/Assets/overlay.png", targetFolders, jsonEscapedUncRoots, PathRepresentation.WindowsBackslash));
+    }
+
+    [Fact]
+    public void DetokenizeText_IniWithSectionHeaderAndQuotedToken_DetectsWindowsBackslashNotJsonEscaped()
+    {
+        var remapper = new VolumeRemapper();
+        var targetFolders = CreateTargetFolders();
+        var volumeRoots = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["Media"] = @"F:\"
+        };
+
+        const string ini = """
+            [Paths]
+            profile="{{USERPROFILE}}"
+            assets="{{VOLUME:Media}}\Assets\overlay.png"
+            """;
+
+        var detokenizedIni = remapper.DetokenizeText(ini, targetFolders, volumeRoots, PathRepresentation.AutoDetect);
+
+        Assert.Contains("profile=\"C:\\Users\\New\"", detokenizedIni, StringComparison.Ordinal);
+        Assert.DoesNotContain("C:\\\\Users\\\\New", detokenizedIni, StringComparison.Ordinal);
+        Assert.Contains("assets=\"F:\\Assets\\overlay.png\"", detokenizedIni, StringComparison.Ordinal);
+
+        // Actual JSON array documents must still auto-detect as JsonEscaped.
+        const string jsonArray = """
+            [
+              "{{USERPROFILE}}"
+            ]
+            """;
+        var detokenizedJsonArray = remapper.DetokenizeText(jsonArray, targetFolders, volumeRoots, PathRepresentation.AutoDetect);
+        Assert.Contains("\"C:\\\\Users\\\\New\"", detokenizedJsonArray, StringComparison.Ordinal);
+    }
 }
