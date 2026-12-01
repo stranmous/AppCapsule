@@ -1,0 +1,33 @@
+schemaVersion: 1
+id: putty
+name: PuTTY
+version: "1.0.0"
+category: dev
+supportLevel: verified
+processesToClose: ["putty.exe", "pageant.exe"]
+requiresElevation: false
+
+channels:
+  win32:
+    detect:
+      wingetId: PuTTY.PuTTY
+      registryKey: "HKCU\\Software\\SimonTatham\\PuTTY"
+      paths: ["%PROGRAMFILES%/PuTTY"]
+  scoop:
+    detect:
+      paths: ["%USERPROFILE%/scoop/apps/putty/current"]
+
+items:
+  - id: putty-sessions
+    type: registry-subtree
+    restoreMode: merge
+    registryKey: "HKCU\\Software\\SimonTatham\\PuTTY\\Sessions"
+    rewritePaths: true
+
+  - id: putty-ssh-host-keys
+    type: registry-subtree
+    restoreMode: merge
+    registryKey: "HKCU\\Software\\SimonTatham\\PuTTY\\SshHostKeys"
+
+postRestoreNotes:
+  - "Verify any referenced .ppk key file paths in restored PuTTY sessions and reload keys into Pageant if used."

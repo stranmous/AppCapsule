@@ -1,0 +1,59 @@
+schemaVersion: 1
+id: notepadplusplus
+name: Notepad++
+version: "1.0.0"
+category: dev
+supportLevel: verified
+processesToClose: ["notepad++.exe"]
+requiresElevation: false
+
+channels:
+  win32:
+    detect:
+      wingetId: Notepad++.Notepad++
+      paths: ["%APPDATA%/Notepad++"]
+  scoop:
+    detect:
+      paths: ["%USERPROFILE%/scoop/apps/notepadplusplus/current"]
+    rootOverride: "%USERPROFILE%/scoop/apps/notepadplusplus/current"
+  portable:
+    detect:
+      paths: ["%USERPROFILE%/Tools/Notepad++"]
+
+items:
+  - id: config-xml
+    type: xml-xpath
+    restoreMode: merge
+    path: "%APPDATA%/Notepad++/config.xml"
+    xpaths: ["/NotepadPlus/GUIConfigs"]
+
+  - id: shortcuts-and-langs
+    type: file-glob
+    restoreMode: replace
+    path: "%APPDATA%/Notepad++"
+    include:
+      - "shortcuts.xml"
+      - "stylers.xml"
+      - "contextMenu.xml"
+      - "userDefineLang.xml"
+      - "userDefineLangs/**/*.xml"
+      - "themes/**/*.xml"
+      - "functionList/**/*.xml"
+    allowLargeAssets: false
+
+  - id: session-xml
+    type: path-rewrite
+    restoreMode: replace
+    path: "%APPDATA%/Notepad++/session.xml"
+    excludeValues:
+      - "firstVisibleLine"
+      - "xOffset"
+      - "scrollWidth"
+      - "selStart"
+      - "selEnd"
+      - "currentLine"
+      - "backupFilePath"
+    rewritePaths: true
+
+postRestoreNotes:
+  - "Reinstall any custom Notepad++ plugins via Plugins -> Plugins Admin if referenced by shortcuts."

@@ -1,0 +1,75 @@
+schemaVersion: 1
+id: vscode
+name: Visual Studio Code
+version: "1.0.0"
+category: dev
+supportLevel: verified
+processesToClose: ["Code.exe"]
+requiresElevation: false
+
+channels:
+  win32:
+    detect:
+      wingetId: Microsoft.VisualStudioCode
+      paths: ["%APPDATA%/Code/User"]
+  scoop:
+    detect:
+      paths: ["%USERPROFILE%/scoop/apps/vscode/current/data/user-data/User"]
+    rootOverride: "%USERPROFILE%/scoop/apps/vscode/current/data/user-data/User"
+  portable:
+    detect:
+      paths: ["%LOCALAPPDATA%/Programs/Microsoft VS Code/data/user-data/User"]
+    rootOverride: "%LOCALAPPDATA%/Programs/Microsoft VS Code/data/user-data/User"
+
+items:
+  - id: settings
+    type: json-subset
+    restoreMode: merge
+    path: "%APPDATA%/Code/User/settings.json"
+    rewritePaths: true
+
+  - id: user-files
+    type: file-glob
+    restoreMode: replace
+    path: "%APPDATA%/Code/User"
+    include:
+      - "keybindings.json"
+      - "tasks.json"
+      - "mcp.json"
+      - "snippets/**/*"
+      - "profiles/**/*"
+    exclude:
+      - "**/globalStorage/**"
+      - "**/workspaceStorage/**"
+      - "**/History/**"
+    rewritePaths: true
+    allowLargeAssets: false
+
+  - id: state-db
+    type: sqlite-kv
+    restoreMode: merge
+    path: "%APPDATA%/Code/User/globalStorage/state.vscdb"
+    table: ItemTable
+    includeKeyPrefixes:
+      - "workbench.colorCustomizations"
+      - "workbench.preferred"
+      - "workbench.iconTheme"
+      - "workbench.colorTheme"
+      - "workbench.productIconTheme"
+      - "terminal.integrated."
+    excludeKeyPrefixes:
+      - "history."
+      - "memento/"
+      - "workbench.activity."
+      - "workbench.panel."
+      - "workbench.auxiliarybar."
+      - "workbench.welcome"
+
+  - id: extensions
+    type: custom-hook
+    hookId: vscode-extensions
+    executable: "code"
+    args: "--list-extensions --show-versions"
+
+postRestoreNotes:
+  - "Run the generated 'code --install-extension' commands from the restore checklist to reinstall missing extensions."

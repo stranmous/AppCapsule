@@ -1,0 +1,54 @@
+schemaVersion: 1
+id: powertoys
+name: Microsoft PowerToys
+version: "1.0.0"
+category: utility
+supportLevel: verified
+processesToClose:
+  - "PowerToys.exe"
+  - "PowerToys.Settings.exe"
+  - "PowerToys.FancyZones.exe"
+  - "PowerToys.KeyboardManagerEngine.exe"
+requiresElevation: false
+
+channels:
+  win32:
+    detect:
+      wingetId: Microsoft.PowerToys
+      paths: ["%LOCALAPPDATA%/Microsoft/PowerToys"]
+
+items:
+  - id: core-settings
+    type: json-subset
+    restoreMode: merge
+    path: "%LOCALAPPDATA%/Microsoft/PowerToys/settings.json"
+    excludeKeys: ["is_elevated", "is_admin", "show_new_updates_toast_notification"]
+
+  - id: module-configs
+    type: file-glob
+    restoreMode: merge
+    path: "%LOCALAPPDATA%/Microsoft/PowerToys"
+    include:
+      - "**/settings.json"
+      - "FancyZones/*.json"
+      - "Keyboard Manager/*.json"
+      - "PowerToys Run/**/*.json"
+      - "HostsUILib/*.json"
+    exclude:
+      - "settings.json"
+      - "**/Logs/**"
+      - "**/Updates/**"
+      - "**/Backup/**"
+      - "**/Cache/**"
+      - "**/cache/**"
+      - "**/*.log"
+    rewritePaths: true
+    allowLargeAssets: false
+
+compatibilityRules:
+  - kind: min-windows-build
+    value: "19041"
+    severity: warning
+
+postRestoreNotes:
+  - "Restart PowerToys from the system tray so updated FancyZones and Keyboard Manager configurations reload."

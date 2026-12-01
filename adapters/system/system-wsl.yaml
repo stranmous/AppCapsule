@@ -1,0 +1,23 @@
+schemaVersion: 1
+id: system-wsl
+name: Windows Subsystem for Linux (WSL)
+version: "1.0.0"
+category: system
+supportLevel: partial
+requiresElevation: false
+
+items:
+  - id: wslconfig
+    type: ini-section
+    restoreMode: merge
+    path: "%USERPROFILE%/.wslconfig"
+    rewritePaths: true
+
+  - id: wsl-distros
+    type: cli-inventory
+    executable: "wsl"
+    args: "--list --verbose"
+
+postRestoreNotes:
+  - "Run 'wsl --install -d <Distro>' for any missing WSL distributions listed in the captured inventory."
+  - "Run 'wsl --shutdown' after restore so updated .wslconfig settings take effect."

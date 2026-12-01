@@ -1,0 +1,51 @@
+schemaVersion: 1
+id: git
+name: Git
+version: "1.0.0"
+category: dev
+supportLevel: verified
+requiresElevation: false
+
+channels:
+  win32:
+    detect:
+      wingetId: Git.Git
+      paths:
+        - "%USERPROFILE%/.gitconfig"
+        - "%USERPROFILE%/.config/git/config"
+        - "%PROGRAMFILES%/Git"
+      registryKey: "HKLM\\SOFTWARE\\GitForWindows"
+    rootOverride: "%USERPROFILE%"
+  scoop:
+    detect:
+      paths: ["%USERPROFILE%/scoop/apps/git/current"]
+    rootOverride: "%USERPROFILE%"
+  portable:
+    detect:
+      paths: ["%USERPROFILE%/PortableGit"]
+    rootOverride: "%USERPROFILE%"
+
+items:
+  - id: gitconfig
+    type: path-rewrite
+    restoreMode: merge
+    path: "%USERPROFILE%/.gitconfig"
+    rewritePaths: true
+
+  - id: xdg-git-config
+    type: file-glob
+    restoreMode: merge
+    path: "%USERPROFILE%/.config/git"
+    include: ["config", "ignore", "attributes", "template/**/*"]
+    exclude: ["credentials"]
+    rewritePaths: true
+    allowLargeAssets: false
+
+  - id: gitignore-global
+    type: file-glob
+    restoreMode: replace
+    path: "%USERPROFILE%/.gitignore_global"
+    allowLargeAssets: false
+
+postRestoreNotes:
+  - "Re-authenticate Git Credential Manager or GitHub CLI credentials if prompted on your next remote operation."

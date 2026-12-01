@@ -1,0 +1,27 @@
+schemaVersion: 1
+id: equalizer-apo
+name: Equalizer APO
+version: "1.0.0"
+category: creator
+supportLevel: verified
+requiresElevation: true
+
+channels:
+  win32:
+    detect:
+      wingetId: EqualizerAPO.EqualizerAPO
+      paths: ["%PROGRAMFILES%/EqualizerAPO/config"]
+      registryKey: "HKLM\\SOFTWARE\\EqualizerAPO"
+
+items:
+  - id: config-files
+    type: file-glob
+    restoreMode: replace
+    path: "%PROGRAMFILES%/EqualizerAPO/config"
+    include: ["*.txt", "*.ini", "*.peace", "**/*.txt", "**/*.ini"]
+    exclude: ["**/*.log", "**/backup/**"]
+    rewritePaths: true
+    allowLargeAssets: false
+
+postRestoreNotes:
+  - "Open Equalizer APO Configurator after restore to re-bind audio output/capture device APOs on this hardware."

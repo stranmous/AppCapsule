@@ -1,0 +1,16 @@
+schemaVersion: 1
+id: system-hosts
+name: Windows Hosts File
+version: "1.0.0"
+category: system
+supportLevel: verified
+requiresElevation: true
+
+items:
+  - id: hosts-file
+    type: file-glob
+    restoreMode: merge
+    path: "%WINDIR%/System32/drivers/etc/hosts"
+
+postRestoreNotes:
+  - "Flush the Windows DNS resolver cache ('ipconfig /flushdns') if newly merged host mappings do not take effect immediately."

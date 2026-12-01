@@ -1,0 +1,17 @@
+schemaVersion: 1
+id: system-fonts
+name: Windows User Fonts
+version: "1.0.0"
+category: system
+supportLevel: verified
+requiresElevation: false
+
+items:
+  - id: user-fonts
+    type: custom-hook
+    restoreMode: merge
+    hookId: windows-fonts
+    allowLargeAssets: false
+
+postRestoreNotes:
+  - "Sign out and back in (or restart open applications) for newly restored user fonts to appear in all apps."

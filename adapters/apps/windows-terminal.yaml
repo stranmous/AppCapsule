@@ -1,0 +1,39 @@
+schemaVersion: 1
+id: windows-terminal
+name: Windows Terminal
+version: "1.0.0"
+category: dev
+supportLevel: verified
+processesToClose: ["WindowsTerminal.exe"]
+requiresElevation: false
+
+channels:
+  msix:
+    detect:
+      wingetId: 9N0DX20HK701
+      packageFamilyName: "Microsoft.WindowsTerminal_8wekyb3d8bbwe"
+      paths: ["%LOCALAPPDATA%/Packages/Microsoft.WindowsTerminal_8wekyb3d8bbwe/LocalState"]
+  scoop:
+    detect:
+      paths:
+        - "%USERPROFILE%/scoop/apps/windows-terminal/current/settings"
+        - "%USERPROFILE%/scoop/persist/windows-terminal/settings"
+    rootOverride: "%USERPROFILE%/scoop/apps/windows-terminal/current/settings"
+  portable:
+    detect:
+      paths: ["%LOCALAPPDATA%/Microsoft/Windows Terminal"]
+
+items:
+  - id: settings
+    type: json-subset
+    restoreMode: merge
+    path: "settings.json"
+    rewritePaths: true
+
+compatibilityRules:
+  - kind: min-windows-build
+    value: "19041"
+    severity: warning
+
+postRestoreNotes:
+  - "Verify referenced shell executables (PowerShell 7, Git Bash, or WSL distros) are present on this machine."

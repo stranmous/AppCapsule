@@ -1,0 +1,42 @@
+schemaVersion: 1
+id: system-explorer-tweaks
+name: Windows Explorer & OS Tweaks
+version: "1.0.0"
+category: system
+supportLevel: verified
+requiresElevation: true
+
+items:
+  - id: explorer-advanced
+    type: registry-subtree
+    restoreMode: merge
+    registryKey: "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced"
+    excludeValues: ["Start_ShowClassicMode", "TaskbarSandboxed*"]
+
+  - id: themes-personalize
+    type: registry-subtree
+    restoreMode: merge
+    registryKey: "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize"
+
+  - id: mouse-settings
+    type: registry-subtree
+    restoreMode: merge
+    registryKey: "HKCU\\Control Panel\\Mouse"
+
+  - id: classic-context-menu
+    type: registry-subtree
+    restoreMode: merge
+    registryKey: "HKCU\\Software\\Classes\\CLSID\\{86ca1aa0-34aa-4e8b-a509-50c905bae2a2}"
+
+  - id: filesystem-long-paths
+    type: registry-subtree
+    restoreMode: merge
+    registryKey: "HKLM\\SYSTEM\\CurrentControlSet\\Control\\FileSystem"
+
+  - id: developer-mode
+    type: registry-subtree
+    restoreMode: merge
+    registryKey: "HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\AppModelUnlock"
+
+postRestoreNotes:
+  - "Restart explorer.exe or sign out and back in to apply Explorer and classic context menu tweaks; reboot if LongPathsEnabled changed."

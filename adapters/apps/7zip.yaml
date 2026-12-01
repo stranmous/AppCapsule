@@ -1,0 +1,25 @@
+schemaVersion: 1
+id: 7zip
+name: 7-Zip
+version: "1.0.0"
+category: utility
+supportLevel: verified
+processesToClose: ["7zFM.exe", "7zG.exe"]
+requiresElevation: false
+
+channels:
+  win32:
+    detect:
+      wingetId: 7zip.7zip
+      registryKey: "HKCU\\Software\\7-Zip"
+      paths: ["%PROGRAMFILES%/7-Zip"]
+  scoop:
+    detect:
+      paths: ["%USERPROFILE%/scoop/apps/7zip/current"]
+
+items:
+  - id: registry-settings
+    type: registry-subtree
+    restoreMode: merge
+    registryKey: "HKCU\\Software\\7-Zip"
+    excludeValues: ["*History", "PanelPath*", "FolderShortcuts"]

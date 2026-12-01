@@ -1,0 +1,17 @@
+schemaVersion: 1
+id: system-ssh-safe
+name: SSH Config & Public Fingerprints
+version: "1.0.0"
+category: system
+supportLevel: verified
+requiresElevation: false
+
+items:
+  - id: ssh-safe
+    type: custom-hook
+    restoreMode: merge
+    hookId: ssh-fingerprint
+    rewritePaths: true
+
+postRestoreNotes:
+  - "Restore matching SSH private keys from your password manager into %USERPROFILE%\\.ssh using the SHA-256 fingerprints in ssh-fingerprints.json."

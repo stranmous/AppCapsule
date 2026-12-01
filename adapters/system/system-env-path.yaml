@@ -1,0 +1,18 @@
+schemaVersion: 1
+id: system-env-path
+name: User Environment & PATH
+version: "1.0.0"
+category: system
+supportLevel: verified
+requiresElevation: false
+
+items:
+  - id: user-env
+    type: custom-hook
+    restoreMode: merge
+    hookId: windows-env-path
+    registryKey: "HKCU\\Environment"
+    rewritePaths: true
+
+postRestoreNotes:
+  - "Open a new terminal session (or sign out and back in) for merged HKCU\\Environment and PATH updates to take effect."

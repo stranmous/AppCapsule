@@ -1,0 +1,53 @@
+schemaVersion: 1
+id: obs-studio
+name: OBS Studio
+version: "1.0.0"
+category: creator
+supportLevel: verified
+processesToClose: ["obs64.exe", "obs32.exe"]
+requiresElevation: false
+
+channels:
+  win32:
+    detect:
+      wingetId: OBSProject.OBSStudio
+      paths: ["%APPDATA%/obs-studio"]
+  scoop:
+    detect:
+      paths: ["%USERPROFILE%/scoop/apps/obs-studio/current/config/obs-studio"]
+    rootOverride: "%USERPROFILE%/scoop/apps/obs-studio/current/config/obs-studio"
+  portable:
+    detect:
+      registryKey: "HKCU\\Software\\OBS Studio"
+
+items:
+  - id: global-ini
+    type: ini-section
+    restoreMode: merge
+    path: "%APPDATA%/obs-studio/global.ini"
+    excludeSections: ["RecentFiles", "Locations"]
+    excludeKeys: ["General/LastVersion", "BasicWindow/geometry", "BasicWindow/dockState"]
+
+  - id: scenes
+    type: file-glob
+    restoreMode: replace
+    path: "%APPDATA%/obs-studio/basic/scenes"
+    include: ["*.json"]
+    rewritePaths: true
+    allowLargeAssets: false
+
+  - id: profiles
+    type: file-glob
+    restoreMode: replace
+    path: "%APPDATA%/obs-studio/basic/profiles"
+    include: ["**/*"]
+    exclude: ["**/service.json", "**/*.log"]
+    allowLargeAssets: false
+
+compatibilityRules:
+  - kind: min-app-version
+    value: "29.0.0"
+    severity: warning
+
+postRestoreNotes:
+  - "Re-authenticate streaming OAuth account or enter stream key in Settings -> Stream."

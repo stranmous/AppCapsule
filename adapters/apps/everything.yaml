@@ -1,0 +1,42 @@
+schemaVersion: 1
+id: everything
+name: Everything
+version: "1.0.0"
+category: utility
+supportLevel: verified
+processesToClose: ["Everything.exe"]
+requiresElevation: false
+
+channels:
+  win32:
+    detect:
+      wingetId: voidtools.Everything
+      paths: ["%APPDATA%/Everything"]
+  scoop:
+    detect:
+      paths: ["%USERPROFILE%/scoop/apps/everything/current"]
+    rootOverride: "%USERPROFILE%/scoop/apps/everything/current"
+  portable:
+    detect:
+      paths: ["%USERPROFILE%/Tools/Everything"]
+
+items:
+  - id: everything-ini
+    type: ini-section
+    restoreMode: merge
+    path: "%APPDATA%/Everything/Everything.ini"
+    excludeKeys:
+      - "Everything/window_*"
+      - "Everything/search"
+      - "Everything/last_run*"
+      - "Everything/last_options_page"
+      - "Everything/db_location"
+    rewritePaths: true
+
+  - id: bookmarks-and-filters
+    type: file-glob
+    restoreMode: replace
+    path: "%APPDATA%/Everything"
+    include: ["Bookmarks*.csv", "Filters*.csv"]
+    exclude: ["Search History*.csv", "Run History*.csv", "*.db", "*.tmp"]
+    allowLargeAssets: false

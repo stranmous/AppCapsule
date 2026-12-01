@@ -14,4 +14,8 @@
     <PackageReference Include="Spectre.Console" />
     <PackageReference Include="System.CommandLine" />
   </ItemGroup>
+
+  <ItemGroup>
+    <None Include="..\..\adapters\**\*.yaml" CopyToOutputDirectory="PreserveNewest" LinkBase="adapters" />
+  </ItemGroup>
 </Project>

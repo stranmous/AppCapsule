@@ -1,0 +1,74 @@
+using AppCapsule.Core.Adapters;
+
+namespace AppCapsule.Windows.Tests;
+
+public sealed class WindowsHookRegistryAdapterSyncTests
+{
+    [Fact]
+    public void BuiltInAdapters_ValidateAgainstWindowsHookRegistry_AndAreCopiedToCliOutput()
+    {
+        var repoRoot = FindRepoRoot();
+        var repoAdaptersDir = Path.Combine(repoRoot, "adapters");
+        var registeredHooks = WindowsHookRegistry.CreateDefault().Keys.ToHashSet(StringComparer.Ordinal);
+
+        var loader = new AdapterLoader();
+        var sourceManifests = loader.LoadAll(repoAdaptersDir);
+        Assert.Equal(20, sourceManifests.Count);
+
+        foreach (var manifest in sourceManifests)
+        {
+            var result = AdapterValidator.Validate(manifest, registeredHooks);
+            Assert.True(
+                result.IsValid,
+                $"Manifest '{manifest.Id}' failed validation against WindowsHookRegistry: {string.Join("; ", result.Errors)}");
+        }
+
+        // Verify AppCapsule.Cli output directory contains all 20 copied YAML files.
+        var configuration =
+#if DEBUG
+            "Debug";
+#else
+            "Release";
+#endif
+        var cliAdaptersDir = Path.Combine(
+            repoRoot,
+            "src",
+            "AppCapsule.Cli",
+            "bin",
+            configuration,
+            "net10.0-windows10.0.19041.0",
+            "adapters");
+
+        Assert.True(Directory.Exists(cliAdaptersDir), $"Expected copied adapters directory at '{cliAdaptersDir}'.");
+
+        var copiedManifests = loader.LoadAll(cliAdaptersDir);
+        Assert.Equal(20, copiedManifests.Count);
+        Assert.Equal(
+            sourceManifests.Select(static m => m.Id),
+            copiedManifests.Select(static m => m.Id));
+
+        Assert.Equal(12, Directory.EnumerateFiles(Path.Combine(cliAdaptersDir, "apps"), "*.yaml").Count());
+        Assert.Equal(8, Directory.EnumerateFiles(Path.Combine(cliAdaptersDir, "system"), "*.yaml").Count());
+
+        // Also ensure test/referencing output directory received the copied adapters.
+        var localOutputAdaptersDir = Path.Combine(AppContext.BaseDirectory, "adapters");
+        Assert.True(Directory.Exists(localOutputAdaptersDir), $"Expected referenced adapters directory at '{localOutputAdaptersDir}'.");
+        Assert.Equal(20, loader.LoadAll(localOutputAdaptersDir).Count);
+    }
+
+    private static string FindRepoRoot()
+    {
+        var dir = new DirectoryInfo(AppContext.BaseDirectory);
+        while (dir is not null)
+        {
+            if (File.Exists(Path.Combine(dir.FullName, "AppCapsule.slnx")))
+            {
+                return dir.FullName;
+            }
+
+            dir = dir.Parent;
+        }
+
+        throw new DirectoryNotFoundException("Could not locate AppCapsule.slnx repository root.");
+    }
+}

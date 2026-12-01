@@ -1,0 +1,49 @@
+schemaVersion: 1
+id: powershell
+name: PowerShell
+version: "1.0.0"
+category: dev
+supportLevel: verified
+requiresElevation: false
+
+channels:
+  win32:
+    detect:
+      wingetId: Microsoft.PowerShell
+      paths:
+        - "%USERPROFILE%/Documents/PowerShell"
+        - "%USERPROFILE%/Documents/WindowsPowerShell"
+        - "%PROGRAMFILES%/PowerShell/7"
+    rootOverride: "%USERPROFILE%/Documents"
+  scoop:
+    detect:
+      paths: ["%USERPROFILE%/scoop/apps/pwsh/current"]
+    rootOverride: "%USERPROFILE%/Documents"
+  msix:
+    detect:
+      wingetId: 9MZ1SNWT0N5D
+      packageFamilyName: "Microsoft.PowerShell_8wekyb3d8bbwe"
+      paths: ["%LOCALAPPDATA%/Packages/Microsoft.PowerShell_8wekyb3d8bbwe/LocalState"]
+    rootOverride: "%USERPROFILE%/Documents"
+
+items:
+  - id: ps7-profile
+    type: file-glob
+    restoreMode: replace
+    path: "%USERPROFILE%/Documents/PowerShell"
+    include: ["*.ps1", "*.psm1", "*.json", "Scripts/**/*.ps1"]
+    exclude: ["Modules/**"]
+    rewritePaths: true
+    allowLargeAssets: false
+
+  - id: ps5-profile
+    type: file-glob
+    restoreMode: replace
+    path: "%USERPROFILE%/Documents/WindowsPowerShell"
+    include: ["*.ps1", "*.psm1", "*.json", "Scripts/**/*.ps1"]
+    exclude: ["Modules/**"]
+    rewritePaths: true
+    allowLargeAssets: false
+
+postRestoreNotes:
+  - "Reinstall any PowerShell Gallery modules imported by your profile scripts via Install-PSResource or Install-Module."

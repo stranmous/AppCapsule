@@ -1,0 +1,63 @@
+schemaVersion: 1
+id: sharex
+name: ShareX
+version: "1.0.0"
+category: creator
+supportLevel: verified
+processesToClose: ["ShareX.exe"]
+requiresElevation: false
+
+channels:
+  win32:
+    detect:
+      wingetId: ShareX.ShareX
+      paths: ["%USERPROFILE%/Documents/ShareX"]
+  scoop:
+    detect:
+      paths:
+        - "%USERPROFILE%/scoop/apps/sharex/current/ShareX"
+        - "%USERPROFILE%/scoop/persist/sharex/ShareX"
+    rootOverride: "%USERPROFILE%/scoop/apps/sharex/current/ShareX"
+  portable:
+    detect:
+      paths: ["%USERPROFILE%/Tools/ShareX/ShareX"]
+
+items:
+  - id: application-config
+    type: json-subset
+    restoreMode: merge
+    path: "%USERPROFILE%/Documents/ShareX/ApplicationConfig.json"
+    excludeKeys:
+      - "PersonalPath"
+      - "LastHotkey*"
+      - "MainForm*"
+      - "HistoryForm*"
+      - "RecentTasks*"
+    rewritePaths: true
+
+  - id: hotkeys-config
+    type: json-subset
+    restoreMode: merge
+    path: "%USERPROFILE%/Documents/ShareX/HotkeysConfig.json"
+    rewritePaths: true
+
+  - id: extra-configs
+    type: file-glob
+    restoreMode: replace
+    path: "%USERPROFILE%/Documents/ShareX"
+    include: ["*.json", "Tools/**/*"]
+    exclude:
+      - "ApplicationConfig.json"
+      - "HotkeysConfig.json"
+      - "**/UploadersConfig.json"
+      - "UploadersConfig.json"
+      - "**/History.json"
+      - "History.json"
+      - "**/Logs/**"
+      - "**/Backup/**"
+      - "**/Screenshots/**"
+    rewritePaths: true
+    allowLargeAssets: false
+
+postRestoreNotes:
+  - "Re-authenticate destination OAuth/API credentials in Destinations -> Destination settings (UploadersConfig.json is excluded)."

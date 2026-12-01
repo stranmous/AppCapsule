@@ -1,0 +1,25 @@
+schemaVersion: 1
+id: system-startup-tasks
+name: Startup Shortcuts & Scheduled Tasks
+version: "1.0.0"
+category: system
+supportLevel: verified
+requiresElevation: false
+
+items:
+  - id: startup-folder
+    type: file-glob
+    restoreMode: replace
+    path: "%APPDATA%/Microsoft/Windows/Start Menu/Programs/Startup"
+    include: ["**/*"]
+    exclude: ["desktop.ini"]
+    allowLargeAssets: false
+
+  - id: scheduled-tasks
+    type: custom-hook
+    restoreMode: merge
+    hookId: windows-scheduled-tasks
+    rewritePaths: true
+
+postRestoreNotes:
+  - "Review and run the generated 'schtasks /create' commands from the checklist to register missing user-authored scheduled tasks."
