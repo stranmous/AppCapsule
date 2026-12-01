@@ -1,0 +1,354 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://appcapsule.dev/schemas/adapter.schema.json",
+  "title": "AppCapsule Declarative Adapter Manifest",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schemaVersion",
+    "id",
+    "name",
+    "category",
+    "supportLevel"
+  ],
+  "if": {
+    "required": [
+      "supportLevel"
+    ],
+    "properties": {
+      "supportLevel": {
+        "const": "inventory_only"
+      }
+    }
+  },
+  "then": {
+    "properties": {
+      "items": {
+        "type": "array"
+      }
+    }
+  },
+  "else": {
+    "required": [
+      "items"
+    ],
+    "properties": {
+      "items": {
+        "type": "array",
+        "minItems": 1
+      }
+    }
+  },
+  "properties": {
+    "schemaVersion": {
+      "type": "integer",
+      "const": 1
+    },
+    "id": {
+      "type": "string",
+      "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$"
+    },
+    "name": {
+      "type": "string",
+      "minLength": 1
+    },
+    "version": {
+      "type": "string",
+      "minLength": 1
+    },
+    "category": {
+      "type": "string",
+      "enum": [
+        "dev",
+        "creator",
+        "utility",
+        "browser",
+        "system",
+        "rescue"
+      ]
+    },
+    "supportLevel": {
+      "type": "string",
+      "enum": [
+        "verified",
+        "partial",
+        "inventory_only",
+        "rescue_only"
+      ]
+    },
+    "processesToClose": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1
+      }
+    },
+    "requiresElevation": {
+      "type": "boolean",
+      "default": false
+    },
+    "channels": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "win32": {
+          "$ref": "#/$defs/channelDefinition"
+        },
+        "msix": {
+          "$ref": "#/$defs/channelDefinition"
+        },
+        "scoop": {
+          "$ref": "#/$defs/channelDefinition"
+        },
+        "portable": {
+          "$ref": "#/$defs/channelDefinition"
+        }
+      }
+    },
+    "items": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/adapterItem"
+      }
+    },
+    "compatibilityRules": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/compatibilityRule"
+      }
+    },
+    "postRestoreNotes": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1
+      }
+    }
+  },
+  "$defs": {
+    "channelDefinition": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "detect"
+      ],
+      "properties": {
+        "detect": {
+          "$ref": "#/$defs/channelDetectProbe"
+        },
+        "rootOverride": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "channelDetectProbe": {
+      "type": "object",
+      "additionalProperties": false,
+      "anyOf": [
+        {
+          "required": [
+            "wingetId"
+          ]
+        },
+        {
+          "required": [
+            "paths"
+          ]
+        },
+        {
+          "required": [
+            "registryKey"
+          ]
+        },
+        {
+          "required": [
+            "packageFamilyName"
+          ]
+        }
+      ],
+      "properties": {
+        "wingetId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "paths": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "registryKey": {
+          "type": "string",
+          "minLength": 1
+        },
+        "packageFamilyName": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "adapterItem": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "type"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$"
+        },
+        "type": {
+          "type": "string",
+          "enum": [
+            "file-glob",
+            "json-subset",
+            "ini-section",
+            "xml-xpath",
+            "registry-subtree",
+            "sqlite-kv",
+            "cli-inventory",
+            "path-rewrite",
+            "custom-hook"
+          ]
+        },
+        "restoreMode": {
+          "type": "string",
+          "enum": [
+            "merge",
+            "replace"
+          ]
+        },
+        "path": {
+          "type": "string",
+          "minLength": 1
+        },
+        "registryKey": {
+          "type": "string",
+          "minLength": 1
+        },
+        "include": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "exclude": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "includeKeys": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "excludeKeys": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "excludeSections": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "excludeValues": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "xpaths": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "includeKeyPrefixes": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "excludeKeyPrefixes": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "table": {
+          "type": "string",
+          "minLength": 1
+        },
+        "executable": {
+          "type": "string",
+          "minLength": 1
+        },
+        "args": {
+          "type": "string"
+        },
+        "rewritePaths": {
+          "type": "boolean",
+          "default": false
+        },
+        "allowLargeAssets": {
+          "type": "boolean",
+          "default": false
+        },
+        "hookId": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "compatibilityRule": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "value",
+        "severity"
+      ],
+      "properties": {
+        "kind": {
+          "type": "string",
+          "minLength": 1
+        },
+        "value": {
+          "type": "string",
+          "minLength": 1
+        },
+        "severity": {
+          "type": "string",
+          "enum": [
+            "info",
+            "warning",
+            "blocking"
+          ]
+        },
+        "message": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    }
+  }
+}
