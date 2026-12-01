@@ -92,8 +92,6 @@ public sealed partial class RestorePlanner
         var warnings = new List<string>();
         var checklist = new List<string>();
 
-        EngineSupport.AddUniqueStrings(unresolvedVolumes, volumePlan.UnresolvedAliases, StringComparer.OrdinalIgnoreCase);
-
         foreach (var snapAdapter in bundle.Adapters)
         {
             ct.ThrowIfCancellationRequested();
@@ -193,22 +191,38 @@ public sealed partial class RestorePlanner
                 ? "system"
                 : (resolution.ChannelName ?? "system");
 
-            var adapterIssues = EvaluateCompatibilityRules(manifest, resolution, request.TargetSource);
-            compatibilityIssues.AddRange(adapterIssues);
-            foreach (var issue in adapterIssues)
+            var staticRequiresElevation = manifest.RequiresElevation ||
+                ManifestOrEntriesTargetHklm(manifest, adapterEntries);
+
+            if (staticRequiresElevation)
             {
-                if (issue.Severity == CompatibilitySeverity.Blocking)
+                EngineSupport.AddUniqueStrings(elevatedAdapterIds, [manifest.Id], StringComparer.OrdinalIgnoreCase);
+
+                if (request.SkipElevated)
                 {
-                    EngineSupport.AddUniqueStrings(validationErrors, [issue.Message], StringComparer.Ordinal);
-                }
-                else
-                {
-                    EngineSupport.AddUniqueStrings(warnings, [issue.Message], StringComparer.Ordinal);
+                    var skipElevatedMsg = $"Skipped elevated adapter '{manifest.Id}' because --skip-elevated is enabled.";
+                    EngineSupport.AddUniqueStrings(warnings, [skipElevatedMsg], StringComparer.Ordinal);
+                    plannedAdapters.Add(CreateSkippedElevatedAdapter(manifest, snapAdapter, targetChannel, resolution, skipElevatedMsg));
+                    continue;
                 }
             }
 
+            var adapterIssues = EvaluateCompatibilityRules(manifest, resolution, request.TargetSource);
             if (adapterIssues.Any(static i => i.Severity == CompatibilitySeverity.Blocking))
             {
+                compatibilityIssues.AddRange(adapterIssues);
+                foreach (var issue in adapterIssues)
+                {
+                    if (issue.Severity == CompatibilitySeverity.Blocking)
+                    {
+                        EngineSupport.AddUniqueStrings(validationErrors, [issue.Message], StringComparer.Ordinal);
+                    }
+                    else
+                    {
+                        EngineSupport.AddUniqueStrings(warnings, [issue.Message], StringComparer.Ordinal);
+                    }
+                }
+
                 plannedAdapters.Add(new PlannedAdapterRestore
                 {
                     AdapterId = manifest.Id,
@@ -229,12 +243,9 @@ public sealed partial class RestorePlanner
                 adapterEntries,
                 request.TargetSource,
                 effectiveVolumeRoots,
-                sourceBlobShas,
-                seenSourceShas,
-                validationErrors,
                 ct).ConfigureAwait(false);
 
-            var adapterRequiresElevation = manifest.RequiresElevation ||
+            var adapterRequiresElevation = staticRequiresElevation ||
                 staged.RegistryOperations.Any(static op => op.Root == RegistryRoot.Hklm);
 
             if (adapterRequiresElevation)
@@ -245,22 +256,26 @@ public sealed partial class RestorePlanner
                 {
                     var skipElevatedMsg = $"Skipped elevated adapter '{manifest.Id}' because --skip-elevated is enabled.";
                     EngineSupport.AddUniqueStrings(warnings, [skipElevatedMsg], StringComparer.Ordinal);
-                    plannedAdapters.Add(new PlannedAdapterRestore
-                    {
-                        AdapterId = manifest.Id,
-                        AdapterName = manifest.Name,
-                        Status = PlannedAdapterStatus.SkippedElevated,
-                        SourceChannel = snapAdapter.Channel,
-                        TargetChannel = targetChannel,
-                        RequiresElevation = true,
-                        IsPreseeded = resolution.IsPreseeded,
-                        WingetId = resolution.WingetId,
-                        MsixPackageFamily = resolution.MsixPackageFamily,
-                        Warnings = [skipElevatedMsg]
-                    });
+                    plannedAdapters.Add(CreateSkippedElevatedAdapter(manifest, snapAdapter, targetChannel, resolution, skipElevatedMsg));
                     continue;
                 }
             }
+
+            compatibilityIssues.AddRange(adapterIssues);
+            foreach (var issue in adapterIssues)
+            {
+                EngineSupport.AddUniqueStrings(warnings, [issue.Message], StringComparer.Ordinal);
+            }
+
+            foreach (var sha in staged.SourceBlobShas)
+            {
+                if (seenSourceShas.Add(sha))
+                {
+                    sourceBlobShas.Add(sha);
+                }
+            }
+
+            EngineSupport.AddUniqueStrings(validationErrors, staged.ValidationErrors, StringComparer.Ordinal);
 
             var adapterOps = staged.Operations
                 .Select(op => op with { RequiresElevation = adapterRequiresElevation })
@@ -346,12 +361,10 @@ public sealed partial class RestorePlanner
         IReadOnlyList<SnapshotEntryRecord> adapterEntries,
         ICaptureSource targetSource,
         IReadOnlyDictionary<string, string> volumeRoots,
-        List<string> sourceBlobShas,
-        HashSet<string> seenSourceShas,
-        List<string> validationErrors,
         CancellationToken ct)
     {
         var aggregate = new AdapterStageAggregate();
+        var seenLocalShas = new HashSet<string>(StringComparer.Ordinal);
         var entriesByItem = new Dictionary<string, List<SnapshotEntryRecord>>(StringComparer.OrdinalIgnoreCase);
 
         foreach (var entry in adapterEntries)
@@ -378,9 +391,9 @@ public sealed partial class RestorePlanner
             foreach (var entry in itemEntries)
             {
                 ct.ThrowIfCancellationRequested();
-                if (seenSourceShas.Add(entry.RawSha256))
+                if (seenLocalShas.Add(entry.RawSha256))
                 {
-                    sourceBlobShas.Add(entry.RawSha256);
+                    aggregate.SourceBlobShas.Add(entry.RawSha256);
                 }
 
                 byte[] contentBytes;
@@ -391,7 +404,7 @@ public sealed partial class RestorePlanner
                 catch (Exception ex) when (ex is FileNotFoundException or InvalidDataException)
                 {
                     EngineSupport.AddUniqueStrings(
-                        validationErrors,
+                        aggregate.ValidationErrors,
                         [$"Blob integrity check failed for '{manifest.Id}' item '{item.Id}' ('{entry.LogicalPath}'): {ex.Message}"],
                         StringComparer.Ordinal);
                     continue;
@@ -678,12 +691,65 @@ public sealed partial class RestorePlanner
         return paths.AsReadOnly();
     }
 
+    private static bool ManifestOrEntriesTargetHklm(
+        AdapterManifest manifest,
+        IReadOnlyList<SnapshotEntryRecord> entries)
+    {
+        foreach (var item in manifest.Items)
+        {
+            if (item.Type == PrimitiveType.RegistrySubtree)
+            {
+                var rawKey = item.RegistryKey ?? item.Path;
+                if (!string.IsNullOrWhiteSpace(rawKey) &&
+                    RegistrySubtreePrimitive.TryParseRegistryTarget(rawKey, out var root, out _) &&
+                    root == RegistryRoot.Hklm)
+                {
+                    return true;
+                }
+            }
+        }
+
+        foreach (var entry in entries)
+        {
+            if (entry.EntryKind == EntryKind.Registry &&
+                RegistrySubtreePrimitive.TryParseRegistryTarget(entry.LogicalPath, out var root, out _) &&
+                root == RegistryRoot.Hklm)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static PlannedAdapterRestore CreateSkippedElevatedAdapter(
+        AdapterManifest manifest,
+        SnapshotAdapterRecord snapAdapter,
+        string targetChannel,
+        ChannelResolutionResult resolution,
+        string skipElevatedMessage) =>
+        new()
+        {
+            AdapterId = manifest.Id,
+            AdapterName = manifest.Name,
+            Status = PlannedAdapterStatus.SkippedElevated,
+            SourceChannel = snapAdapter.Channel,
+            TargetChannel = targetChannel,
+            RequiresElevation = true,
+            IsPreseeded = resolution.IsPreseeded,
+            WingetId = resolution.WingetId,
+            MsixPackageFamily = resolution.MsixPackageFamily,
+            Warnings = [skipElevatedMessage]
+        };
+
     private sealed class AdapterStageAggregate
     {
         public List<StagedFileWrite> FileWrites { get; } = [];
         public List<RegistryRestoreOperation> RegistryOperations { get; } = [];
         public List<SqliteUpsertBatch> SqliteUpserts { get; } = [];
         public List<PlannedRestoreOperation> Operations { get; } = [];
+        public List<string> SourceBlobShas { get; } = [];
+        public List<string> ValidationErrors { get; } = [];
         public List<string> UnresolvedVolumes { get; } = [];
         public List<string> MissingPaths { get; } = [];
         public List<string> RecommendedCommands { get; } = [];

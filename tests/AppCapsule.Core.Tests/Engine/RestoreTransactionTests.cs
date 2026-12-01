@@ -580,6 +580,166 @@ public sealed class RestoreTransactionTests : IDisposable
     }
 
     [Fact]
+    public async Task ExecuteAsync_FilteredRestore_IgnoresUnrelatedUnresolvedVaultVolumeAliases()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var harness = await CreateHarnessAsync(ct);
+
+        // Historical snapshot #1 references an unmounted volume "DeadMedia" stored in vault-wide volume_aliases.
+        harness.Source.AddFixedVolume(new KnownVolumeInfo("DeadMedia", "DeadDisk", "9988-7766", "E:"));
+        harness.Source.AddTextFile(
+            Path.Combine(_tempRoot, "src-appdata", "MediaApp", "scenes.json"),
+            """{"clip": "E:\\Clips\\intro.mp4"}""");
+
+        var mediaApp = new AdapterManifest
+        {
+            SchemaVersion = 1,
+            Id = "media-app",
+            Name = "Media App",
+            Category = AdapterCategory.Creator,
+            SupportLevel = SupportLevel.Verified,
+            Items =
+            [
+                new AdapterItem
+                {
+                    Id = "scenes",
+                    Type = PrimitiveType.FileGlob,
+                    Path = "%APPDATA%/MediaApp/scenes.json",
+                    RewritePaths = true
+                }
+            ]
+        };
+
+        await harness.CaptureAsync([mediaApp], ct);
+
+        // Snapshot #2 captures both "git" (no external volumes) and "media-app" (references DeadMedia).
+        var gitConfigSrc = Path.Combine(_tempRoot, "src-user", ".gitconfig");
+        harness.Source.AddTextFile(gitConfigSrc, "[user]\n\tname = Alice\n");
+
+        var gitApp = new AdapterManifest
+        {
+            SchemaVersion = 1,
+            Id = "git",
+            Name = "Git",
+            Category = AdapterCategory.Dev,
+            SupportLevel = SupportLevel.Verified,
+            Items =
+            [
+                new AdapterItem
+                {
+                    Id = "gitconfig",
+                    Type = PrimitiveType.FileGlob,
+                    Path = "%USERPROFILE%/.gitconfig"
+                }
+            ]
+        };
+
+        var snap2 = await harness.CaptureAsync([gitApp, mediaApp], ct);
+
+        // Filtered restore for "--apps git" only (DeadMedia is NOT mounted and NOT mapped on target).
+        var targetGitConfig = Path.Combine(_tempRoot, "target-user", ".gitconfig");
+        var filteredPlan = await harness.Planner.PlanAsync(
+            new RestorePlanRequest
+            {
+                SnapshotId = snap2.Snapshot.SnapshotId,
+                TargetSource = harness.TargetSource,
+                Adapters = [gitApp, mediaApp],
+                AdapterFilter = ["git"]
+            },
+            ct);
+
+        Assert.Empty(filteredPlan.UnresolvedVolumeAliases);
+
+        var result = await harness.Coordinator.ExecuteAsync(filteredPlan, ct);
+        Assert.True(result.Succeeded);
+        Assert.Equal(RestoreExecutionStatus.Committed, result.Status);
+        Assert.Equal("[user]\n\tname = Alice\n", await File.ReadAllTextAsync(targetGitConfig, ct));
+    }
+
+    [Fact]
+    public async Task ExecuteAsync_SkipElevatedWithCorruptOrMissingElevatedBlobs_SucceedsForUserScopedAdapters()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var harness = await CreateHarnessAsync(ct);
+        harness.RestoreTarget.IsElevated = false;
+
+        var userSrc = Path.Combine(_tempRoot, "src-appdata", "UserNotes", "notes.json");
+        var hostsSrc = Path.Combine(_tempRoot, "src-appdata", "HostsCfg", "hosts");
+        harness.Source.AddTextFile(userSrc, "{\"zoom\":125}");
+        harness.Source.AddTextFile(hostsSrc, "127.0.0.1 elevated.local\n");
+        harness.Source.AddRegistryTree(
+            RegistryRoot.Hklm,
+            @"SOFTWARE\Vendor\BrokenElevated",
+            CreateTree(@"HKEY_LOCAL_MACHINE\SOFTWARE\Vendor\BrokenElevated", ("Enabled", RegistryValueKind.DWord, "1")));
+
+        var userApp = new AdapterManifest
+        {
+            SchemaVersion = 1,
+            Id = "user-notes",
+            Name = "User Notes",
+            Category = AdapterCategory.Utility,
+            SupportLevel = SupportLevel.Verified,
+            Items = [new AdapterItem { Id = "notes", Type = PrimitiveType.FileGlob, Path = "%APPDATA%/UserNotes/notes.json" }]
+        };
+
+        var elevatedByFlag = new AdapterManifest
+        {
+            SchemaVersion = 1,
+            Id = "system-hosts",
+            Name = "System Hosts",
+            Category = AdapterCategory.System,
+            SupportLevel = SupportLevel.Verified,
+            RequiresElevation = true,
+            Items = [new AdapterItem { Id = "hosts", Type = PrimitiveType.FileGlob, Path = "%APPDATA%/HostsCfg/hosts" }]
+        };
+
+        var elevatedByHklm = new AdapterManifest
+        {
+            SchemaVersion = 1,
+            Id = "hklm-broken",
+            Name = "HKLM Broken",
+            Category = AdapterCategory.System,
+            SupportLevel = SupportLevel.Verified,
+            RequiresElevation = false,
+            Items = [new AdapterItem { Id = "reg", Type = PrimitiveType.RegistrySubtree, RegistryKey = @"HKLM\SOFTWARE\Vendor\BrokenElevated" }]
+        };
+
+        var captured = await harness.CaptureAsync([userApp, elevatedByFlag, elevatedByHklm], ct);
+
+        // Corrupt/delete the blobs belonging to BOTH skipped elevated adapters.
+        var hostsEntry = Assert.Single(captured.Entries, e => e.AdapterId == "system-hosts");
+        var hklmEntry = Assert.Single(captured.Entries, e => e.AdapterId == "hklm-broken");
+        await harness.BlobStore.DeleteBlobFileAsync(hostsEntry.RawSha256, ct);
+        await File.WriteAllBytesAsync(harness.BlobStore.GetBlobPath(hklmEntry.RawSha256), [0xFF, 0x00, 0xAA], ct);
+
+        var targetUserFile = Path.Combine(_tempRoot, "target-appdata", "UserNotes", "notes.json");
+        Directory.CreateDirectory(Path.GetDirectoryName(targetUserFile)!);
+        await File.WriteAllTextAsync(targetUserFile, "{\"zoom\":100}", ct);
+
+        var plan = await harness.Planner.PlanAsync(
+            new RestorePlanRequest
+            {
+                SnapshotId = captured.Snapshot.SnapshotId,
+                TargetSource = harness.TargetSource,
+                Adapters = [userApp, elevatedByFlag, elevatedByHklm],
+                SkipElevated = true
+            },
+            ct);
+
+        Assert.False(plan.RequiresElevation);
+        Assert.Empty(plan.ValidationErrors);
+        Assert.DoesNotContain(hostsEntry.RawSha256, plan.SourceBlobSha256s);
+        Assert.DoesNotContain(hklmEntry.RawSha256, plan.SourceBlobSha256s);
+        Assert.Contains(plan.Adapters, a => a.AdapterId == "system-hosts" && a.Status == PlannedAdapterStatus.SkippedElevated);
+        Assert.Contains(plan.Adapters, a => a.AdapterId == "hklm-broken" && a.Status == PlannedAdapterStatus.SkippedElevated);
+
+        var result = await harness.Coordinator.ExecuteAsync(plan, ct);
+        Assert.True(result.Succeeded);
+        Assert.Equal(RestoreExecutionStatus.Committed, result.Status);
+        Assert.Equal("{\"zoom\":125}", await File.ReadAllTextAsync(targetUserFile, ct));
+    }
+
+    [Fact]
     public async Task ExecuteAsync_BlockingCompatibilityRuleAbortsInPhase1_WhileWarningCompatibilityAllowsApply()
     {
         var ct = TestContext.Current.CancellationToken;
