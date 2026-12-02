@@ -134,6 +134,40 @@ public sealed class VaultRepository
     }
 
     /// <summary>
+    /// Loads a workstation profile by exact <paramref name="profileName"/>, or <c>null</c> if not found.
+    /// </summary>
+    public async Task<ProfileRecord?> GetProfileByNameAsync(
+        string profileName,
+        CancellationToken ct = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(profileName);
+
+        await using var connection = await OpenConnectionAsync(ct).ConfigureAwait(false);
+        await using var cmd = connection.CreateCommand();
+        cmd.CommandText = """
+            SELECT profile_id, name, description, created_utc, updated_utc
+            FROM profiles
+            WHERE name = @name;
+            """;
+        cmd.Parameters.AddWithValue("@name", profileName);
+
+        await using var reader = await cmd.ExecuteReaderAsync(ct).ConfigureAwait(false);
+        if (!await reader.ReadAsync(ct).ConfigureAwait(false))
+        {
+            return null;
+        }
+
+        return new ProfileRecord
+        {
+            ProfileId = reader.GetString(0),
+            Name = reader.GetString(1),
+            Description = reader.GetString(2),
+            CreatedUtc = VaultValueCodec.ParseUtc(reader.GetString(3)),
+            UpdatedUtc = VaultValueCodec.ParseUtc(reader.GetString(4))
+        };
+    }
+
+    /// <summary>
     /// Returns the ordered adapter IDs configured for <paramref name="profileName"/>.
     /// </summary>
     public async Task<IReadOnlyList<string>> GetProfileAdaptersAsync(

@@ -1,4 +1,5 @@
 using AppCapsule.Core.Adapters;
+using AppCapsule.Core.Diff;
 using AppCapsule.Core.Primitives;
 using AppCapsule.Core.Sources;
 using AppCapsule.Core.Vault;
@@ -51,6 +52,35 @@ public sealed record CaptureRequest
     public string? ParentSnapshotId { get; init; }
     public string? SourceRoot { get; init; }
     public IReadOnlyList<string>? AdapterFilter { get; init; }
+}
+
+/// <summary>
+/// In-memory captured payload and normalized digest produced by <see cref="CaptureOrchestrator.EvaluateLiveAsync"/>
+/// without writing to the vault catalog or CAS blob store.
+/// </summary>
+public sealed record LiveCapturedEntry
+{
+    public string AdapterId { get; init; } = string.Empty;
+    public string ItemId { get; init; } = string.Empty;
+    public string LogicalPath { get; init; } = string.Empty;
+    public EntryKind EntryKind { get; init; }
+    public SemanticFormat SemanticFormat { get; init; }
+    public string RawSha256 { get; init; } = string.Empty;
+    public string NormalizedSha256 { get; init; } = string.Empty;
+    public long RawSizeBytes { get; init; }
+    public bool ContainsSecretsScrubbed { get; init; }
+    public byte[] ContentBytes { get; init; } = [];
+}
+
+/// <summary>
+/// Complete in-memory live evaluation preview returned by <see cref="CaptureOrchestrator.EvaluateLiveAsync"/>.
+/// </summary>
+public sealed record LiveCapturePreview
+{
+    public MachineRecord Machine { get; init; } = new();
+    public IReadOnlyList<SnapshotAdapterRecord> Adapters { get; init; } = [];
+    public IReadOnlyList<LiveCapturedEntry> Entries { get; init; } = [];
+    public IReadOnlyList<VolumeAliasRecord> ReferencedVolumes { get; init; } = [];
 }
 
 /// <summary>

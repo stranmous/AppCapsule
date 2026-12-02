@@ -94,6 +94,79 @@ public sealed class CaptureOrchestrator
 
         var now = DateTimeOffset.UtcNow;
         var snapshotId = EngineSupport.GenerateSortableId();
+        var evaluation = await EvaluateAdaptersCoreAsync(request, snapshotId, machine, persistBlobs: true, ct)
+            .ConfigureAwait(false);
+
+        var snapshotRecord = new SnapshotRecord
+        {
+            SnapshotId = snapshotId,
+            ProfileId = request.ProfileId,
+            MachineId = machine.MachineId,
+            Kind = request.Kind,
+            Label = request.Label ?? string.Empty,
+            Pinned = request.Pin,
+            ParentSnapshotId = request.ParentSnapshotId,
+            SourceRoot = request.SourceRoot,
+            CreatedUtc = now,
+            TotalRawBytes = evaluation.TotalRawBytes,
+            TotalStoredBytes = evaluation.TotalStoredBytes
+        };
+
+        await _repository.SaveSnapshotAsync(
+            snapshotRecord,
+            evaluation.Adapters,
+            evaluation.SnapshotEntries,
+            evaluation.Volumes,
+            evaluation.Blobs,
+            ct).ConfigureAwait(false);
+
+        return new SnapshotBundle
+        {
+            Snapshot = snapshotRecord,
+            Machine = machine,
+            Adapters = evaluation.Adapters,
+            Entries = evaluation.SnapshotEntries,
+            Volumes = evaluation.Volumes
+        };
+    }
+
+    /// <summary>
+    /// Evaluates selected adapters from <paramref name="request"/> in memory using the exact capture, secret-scrubbing,
+    /// and canonical normalization rules without creating or mutating vault tables or writing CAS blobs.
+    /// </summary>
+    public async Task<LiveCapturePreview> EvaluateLiveAsync(
+        CaptureRequest request,
+        CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        ArgumentNullException.ThrowIfNull(request.Source);
+        ArgumentNullException.ThrowIfNull(request.Adapters);
+        ct.ThrowIfCancellationRequested();
+
+        var machine = request.Source.GetMachineMetadata();
+        var evaluation = await EvaluateAdaptersCoreAsync(
+            request,
+            snapshotId: string.Empty,
+            machine,
+            persistBlobs: false,
+            ct).ConfigureAwait(false);
+
+        return new LiveCapturePreview
+        {
+            Machine = evaluation.Machine,
+            Adapters = evaluation.Adapters,
+            Entries = evaluation.LiveEntries,
+            ReferencedVolumes = evaluation.Volumes
+        };
+    }
+
+    private async Task<EvaluatedCaptureResult> EvaluateAdaptersCoreAsync(
+        CaptureRequest request,
+        string snapshotId,
+        MachineRecord machine,
+        bool persistBlobs,
+        CancellationToken ct)
+    {
         var tokenization = new TokenizationContext(
             PrimitiveSupport.GetKnownFoldersMap(request.Source),
             request.Source.GetFixedVolumes());
@@ -102,6 +175,7 @@ public sealed class CaptureOrchestrator
 
         var adapterRecords = new List<SnapshotAdapterRecord>();
         var entryRecords = new List<SnapshotEntryRecord>();
+        var liveEntries = new List<LiveCapturedEntry>();
         var blobsBySha = new Dictionary<string, BlobRecord>(StringComparer.Ordinal);
         var referencedVolumes = new List<VolumeAliasRecord>();
         var seenVolumeKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -148,8 +222,10 @@ public sealed class CaptureOrchestrator
                 resolution.DetectedVersion,
                 request.Source,
                 tokenization,
+                persistBlobs,
                 blobsBySha,
                 entryRecords,
+                liveEntries,
                 referencedVolumes,
                 seenVolumeKeys,
                 ct).ConfigureAwait(false);
@@ -164,42 +240,15 @@ public sealed class CaptureOrchestrator
             totalStoredBytes += blob.CompressedSizeBytes;
         }
 
-        var snapshotRecord = new SnapshotRecord
-        {
-            SnapshotId = snapshotId,
-            ProfileId = request.ProfileId,
-            MachineId = machine.MachineId,
-            Kind = request.Kind,
-            Label = request.Label ?? string.Empty,
-            Pinned = request.Pin,
-            ParentSnapshotId = request.ParentSnapshotId,
-            SourceRoot = request.SourceRoot,
-            CreatedUtc = now,
-            TotalRawBytes = totalRawBytes,
-            TotalStoredBytes = totalStoredBytes
-        };
-
-        var blobList = blobsBySha.Values.ToList().AsReadOnly();
-        var adapterList = adapterRecords.AsReadOnly();
-        var entryList = entryRecords.AsReadOnly();
-        var volumeList = referencedVolumes.AsReadOnly();
-
-        await _repository.SaveSnapshotAsync(
-            snapshotRecord,
-            adapterList,
-            entryList,
-            volumeList,
-            blobList,
-            ct).ConfigureAwait(false);
-
-        return new SnapshotBundle
-        {
-            Snapshot = snapshotRecord,
-            Machine = machine,
-            Adapters = adapterList,
-            Entries = entryList,
-            Volumes = volumeList
-        };
+        return new EvaluatedCaptureResult(
+            machine,
+            adapterRecords.AsReadOnly(),
+            entryRecords.AsReadOnly(),
+            liveEntries.AsReadOnly(),
+            referencedVolumes.AsReadOnly(),
+            blobsBySha.Values.ToList().AsReadOnly(),
+            totalRawBytes,
+            totalStoredBytes);
     }
 
     private async Task<(SnapshotAdapterRecord AdapterRecord, long RawBytes)> CaptureSingleAdapterAsync(
@@ -210,8 +259,10 @@ public sealed class CaptureOrchestrator
         string? appVersion,
         ICaptureSource source,
         TokenizationContext tokenization,
+        bool persistBlobs,
         Dictionary<string, BlobRecord> blobsBySha,
         List<SnapshotEntryRecord> entryRecords,
+        List<LiveCapturedEntry> liveEntries,
         List<VolumeAliasRecord> referencedVolumes,
         HashSet<string> seenVolumeKeys,
         CancellationToken ct)
@@ -265,30 +316,58 @@ public sealed class CaptureOrchestrator
                 ct.ThrowIfCancellationRequested();
                 anyPayload = true;
 
-                var blob = await _blobStore.PutAsync(payload.ContentBytes, isDpapiProtected: false, ct)
-                    .ConfigureAwait(false);
-                blobsBySha.TryAdd(blob.Sha256, blob);
+                string rawSha256;
+                if (persistBlobs)
+                {
+                    var blob = await _blobStore.PutAsync(payload.ContentBytes, isDpapiProtected: false, ct)
+                        .ConfigureAwait(false);
+                    blobsBySha.TryAdd(blob.Sha256, blob);
+                    rawSha256 = blob.Sha256;
+                }
+                else
+                {
+                    rawSha256 = Convert.ToHexStringLower(SHA256.HashData(payload.ContentBytes));
+                }
 
                 var normalizedSha256 = ComputeNormalizedHash(
                     payload,
                     item,
-                    blob.Sha256,
+                    rawSha256,
                     manifest.Id,
                     warnings);
 
-                entryRecords.Add(new SnapshotEntryRecord
+                if (persistBlobs)
                 {
-                    SnapshotId = snapshotId,
-                    AdapterId = manifest.Id,
-                    ItemId = payload.ItemId,
-                    LogicalPath = payload.LogicalPath,
-                    EntryKind = payload.EntryKind,
-                    RawSha256 = blob.Sha256,
-                    NormalizedSha256 = normalizedSha256,
-                    RawSizeBytes = payload.ContentBytes.LongLength,
-                    ContainsSecretsScrubbed = payload.ContainsSecretsScrubbed,
-                    ModifiedUtc = payload.ModifiedUtc
-                });
+                    entryRecords.Add(new SnapshotEntryRecord
+                    {
+                        SnapshotId = snapshotId,
+                        AdapterId = manifest.Id,
+                        ItemId = payload.ItemId,
+                        LogicalPath = payload.LogicalPath,
+                        EntryKind = payload.EntryKind,
+                        RawSha256 = rawSha256,
+                        NormalizedSha256 = normalizedSha256,
+                        RawSizeBytes = payload.ContentBytes.LongLength,
+                        ContainsSecretsScrubbed = payload.ContainsSecretsScrubbed,
+                        ModifiedUtc = payload.ModifiedUtc
+                    });
+                }
+                else
+                {
+                    liveEntries.Add(new LiveCapturedEntry
+                    {
+                        AdapterId = manifest.Id,
+                        ItemId = payload.ItemId,
+                        LogicalPath = payload.LogicalPath,
+                        EntryKind = payload.EntryKind,
+                        SemanticFormat = payload.SemanticFormat,
+                        RawSha256 = rawSha256,
+                        NormalizedSha256 = normalizedSha256,
+                        RawSizeBytes = payload.ContentBytes.LongLength,
+                        ContainsSecretsScrubbed = payload.ContainsSecretsScrubbed,
+                        ContentBytes = payload.ContentBytes
+                    });
+                }
 
                 adapterRawBytes += payload.ContentBytes.LongLength;
             }
@@ -331,6 +410,16 @@ public sealed class CaptureOrchestrator
 
         return (adapterRecord, adapterRawBytes);
     }
+
+    private sealed record EvaluatedCaptureResult(
+        MachineRecord Machine,
+        IReadOnlyList<SnapshotAdapterRecord> Adapters,
+        IReadOnlyList<SnapshotEntryRecord> SnapshotEntries,
+        IReadOnlyList<LiveCapturedEntry> LiveEntries,
+        IReadOnlyList<VolumeAliasRecord> Volumes,
+        IReadOnlyList<BlobRecord> Blobs,
+        long TotalRawBytes,
+        long TotalStoredBytes);
 
     private Task<PrimitiveCaptureResult> ExecuteItemCaptureAsync(
         AdapterManifest manifest,
