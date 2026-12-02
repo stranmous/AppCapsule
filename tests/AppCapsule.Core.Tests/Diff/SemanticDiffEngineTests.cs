@@ -235,9 +235,10 @@ public sealed class SemanticDiffEngineTests
         Assert.Contains("-\tdefault = simple", lines);
         Assert.Contains("+\tdefault = current", lines);
 
-        // Identical files with CRLF vs LF differences yield no unified diff hunks.
-        var crlfVersion = oldGitConfig.Replace("\n", "\r\n", StringComparison.Ordinal);
-        Assert.Empty(engine.DiffUnifiedLines(oldGitConfig, crlfVersion));
+        // Identical files with CRLF vs LF differences yield no unified diff hunks regardless of checkout EOL.
+        var lfVersion = oldGitConfig.Replace("\r\n", "\n", StringComparison.Ordinal);
+        var crlfVersion = lfVersion.Replace("\n", "\r\n", StringComparison.Ordinal);
+        Assert.Empty(engine.DiffUnifiedLines(lfVersion, crlfVersion));
 
         // Zero context lines emits only hunk headers and +/- lines.
         var zeroContext = engine.DiffUnifiedLines("a\nb\nc\n", "a\nx\nc\n", contextLines: 0);
