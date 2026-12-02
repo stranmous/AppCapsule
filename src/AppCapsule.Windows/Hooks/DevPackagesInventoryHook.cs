@@ -1,6 +1,8 @@
+using System.Globalization;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using System.Text.RegularExpressions;
 using AppCapsule.Core.Adapters;
 using AppCapsule.Core.Diff;
 using AppCapsule.Core.Hooks;
@@ -16,10 +18,13 @@ namespace AppCapsule.Windows.Hooks;
 /// <c>choco</c>, <c>npm</c>, <c>pipx</c>, <c>cargo</c>, <c>dotnet</c>), gracefully skipping missing
 /// package managers and emitting <c>packages/dev-tools.json</c> alongside <c>winget/config.winget</c>.
 /// </summary>
-public sealed class DevPackagesInventoryHook : ICustomAdapterHook
+public sealed partial class DevPackagesInventoryHook : ICustomAdapterHook
 {
     public const string DevToolsLogicalPath = "packages/dev-tools.json";
     public const string WingetConfigLogicalPath = "winget/config.winget";
+
+    [GeneratedRegex(@"^\s*(?:Chocolatey\s+v?|v)?(?<major>\d+)\.\d+", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex ChocoMajorVersionRegex();
 
     private static readonly TimeSpan DefaultWingetTimeout = TimeSpan.FromSeconds(20);
     private readonly TimeSpan _wingetTimeout;
@@ -293,7 +298,19 @@ public sealed class DevPackagesInventoryHook : ICustomAdapterHook
 
     private static async Task<IReadOnlyList<DevPackageEntry>> ProbeChocoAsync(ICaptureSource source, CancellationToken ct)
     {
-        var res = await source.RunCliAsync("choco", "list --local-only", ct).ConfigureAwait(false);
+        var versionRes = await source.RunCliAsync("choco", "--version", ct).ConfigureAwait(false);
+        if (versionRes.SkippedOffline || versionRes.ExitCode != 0 || string.IsNullOrWhiteSpace(versionRes.StdOut))
+        {
+            return [];
+        }
+
+        if (!TryParseChocoMajorVersion(versionRes.StdOut, out var majorVersion))
+        {
+            return [];
+        }
+
+        var listArgs = majorVersion >= 2 ? "list" : "list --local-only";
+        var res = await source.RunCliAsync("choco", listArgs, ct).ConfigureAwait(false);
         if (res.SkippedOffline || res.ExitCode != 0 || string.IsNullOrWhiteSpace(res.StdOut))
         {
             return [];
@@ -320,6 +337,22 @@ public sealed class DevPackagesInventoryHook : ICustomAdapterHook
         }
 
         return SortEntries(list);
+    }
+
+    internal static bool TryParseChocoMajorVersion(string rawVersionOutput, out int majorVersion)
+    {
+        foreach (var line in SplitLines(rawVersionOutput))
+        {
+            var match = ChocoMajorVersionRegex().Match(line);
+            if (match.Success &&
+                int.TryParse(match.Groups["major"].Value, NumberStyles.Integer, CultureInfo.InvariantCulture, out majorVersion))
+            {
+                return true;
+            }
+        }
+
+        majorVersion = 0;
+        return false;
     }
 
     private static async Task<IReadOnlyList<DevPackageEntry>> ProbeNpmAsync(ICaptureSource source, CancellationToken ct)

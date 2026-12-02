@@ -1,4 +1,6 @@
 using System.Security;
+using System.Text.Json;
+using System.Xml;
 using AppCapsule.Core.Adapters;
 using AppCapsule.Core.Diff;
 using AppCapsule.Core.Engine;
@@ -44,7 +46,7 @@ public sealed class CompositionRoot
 
         Hooks = hooks ?? WindowsHookRegistry.CreateDefault();
         CaptureSource = captureSource ?? new LiveWindowsSource(TargetUser);
-        RestoreTarget = restoreTarget ?? new WindowsRestoreTarget();
+        RestoreTarget = restoreTarget ?? new WindowsRestoreTarget(TargetUser);
 
         Repository = new VaultRepository(VaultPaths);
         BlobStore = new BlobStore(VaultPaths);
@@ -219,6 +221,8 @@ public sealed class CompositionRoot
             ex is DirectoryNotFoundException
                 or InvalidDataException
                 or YamlException
+                or JsonException
+                or XmlException
                 or KeyNotFoundException
                 or FormatException
                 or ArgumentException

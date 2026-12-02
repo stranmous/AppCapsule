@@ -399,6 +399,72 @@ public sealed class CaptureOrchestratorTests : IDisposable
         Assert.Null(scanResults[2].Channel);
     }
 
+    [Fact]
+    public async Task CaptureAsync_IsolatesSqliteExceptionInOneAdapter_WithoutCrashingSiblingAdapters()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var paths = new VaultPaths(Path.Combine(_tempRoot, "vault-sqlite-isolation"));
+        var repo = new VaultRepository(paths);
+        var blobStore = new BlobStore(paths);
+        var orchestrator = new CaptureOrchestrator(repo, blobStore);
+
+        var source = new InMemoryCaptureSource();
+        source.AddSqliteDb(@"C:\Source\AppData\Roaming\CorruptDbApp\state.vscdb", "not-a-valid-sqlite-database"u8.ToArray());
+        source.AddTextFile(@"C:\Source\AppData\Roaming\HealthyApp\prefs.json", "{\"ok\":true}");
+
+        var corruptManifest = new AdapterManifest
+        {
+            SchemaVersion = 1,
+            Id = "corrupt-sqlite-app",
+            Name = "Corrupt SQLite App",
+            Category = AdapterCategory.Dev,
+            SupportLevel = SupportLevel.Verified,
+            Items =
+            [
+                new AdapterItem
+                {
+                    Id = "state-db",
+                    Type = PrimitiveType.SqliteKv,
+                    Path = "%APPDATA%/CorruptDbApp/state.vscdb"
+                }
+            ]
+        };
+
+        var healthyManifest = new AdapterManifest
+        {
+            SchemaVersion = 1,
+            Id = "healthy-app",
+            Name = "Healthy App",
+            Category = AdapterCategory.Utility,
+            SupportLevel = SupportLevel.Verified,
+            Items =
+            [
+                new AdapterItem
+                {
+                    Id = "prefs",
+                    Type = PrimitiveType.FileGlob,
+                    Path = "%APPDATA%/HealthyApp/prefs.json"
+                }
+            ]
+        };
+
+        var bundle = await orchestrator.CaptureAsync(
+            new CaptureRequest
+            {
+                Source = source,
+                Adapters = [corruptManifest, healthyManifest]
+            },
+            ct);
+
+        var failedAdapter = Assert.Single(bundle.Adapters, a => a.AdapterId == "corrupt-sqlite-app");
+        Assert.Equal(AdapterCaptureStatus.Failed, failedAdapter.Status);
+        Assert.Contains(failedAdapter.Warnings, w => w.Contains("state-db", StringComparison.Ordinal));
+
+        var healthyAdapter = Assert.Single(bundle.Adapters, a => a.AdapterId == "healthy-app");
+        Assert.Equal(AdapterCaptureStatus.Captured, healthyAdapter.Status);
+        Assert.Single(bundle.Entries, e => e.AdapterId == "healthy-app");
+    }
+
     private sealed class StubHook(string hookId) : ICustomAdapterHook
     {
         public string HookId => hookId;
@@ -458,6 +524,7 @@ public sealed class CaptureOrchestratorTests : IDisposable
 
         private readonly IReadOnlyList<KnownVolumeInfo> _fixedVolumes = fixedVolumes ?? [];
         private readonly Dictionary<string, byte[]> _files = new(StringComparer.OrdinalIgnoreCase);
+        private readonly Dictionary<string, byte[]> _sqliteDbs = new(StringComparer.OrdinalIgnoreCase);
         private readonly Dictionary<(RegistryRoot, string), RegistryTreeSnapshot> _registry = new();
         private readonly List<InstalledChannelInfo> _channels = [];
 
@@ -465,6 +532,9 @@ public sealed class CaptureOrchestratorTests : IDisposable
 
         public void AddTextFile(string path, string content) =>
             _files[NormalizePath(path)] = Encoding.UTF8.GetBytes(content);
+
+        public void AddSqliteDb(string path, byte[] bytes) =>
+            _sqliteDbs[NormalizePath(path)] = bytes;
 
         public void AddRegistryTree(RegistryRoot root, string subKeyPath, RegistryTreeSnapshot tree) =>
             _registry[(root, subKeyPath.Trim('\\'))] = tree;
@@ -506,7 +576,9 @@ public sealed class CaptureOrchestratorTests : IDisposable
             _registry.GetValueOrDefault((root, subKeyPath.Trim('\\')));
 
         public byte[] ReadSqliteDatabaseBytes(string dbPath) =>
-            throw new FileNotFoundException(dbPath);
+            _sqliteDbs.TryGetValue(NormalizePath(dbPath), out var bytes)
+                ? bytes
+                : throw new FileNotFoundException(dbPath);
 
         public Task<CliExecutionResult> RunCliAsync(string executable, string args, CancellationToken ct) =>
             Task.FromResult(new CliExecutionResult(0, string.Empty, string.Empty, sourceKind == SourceKind.OfflineDrive));

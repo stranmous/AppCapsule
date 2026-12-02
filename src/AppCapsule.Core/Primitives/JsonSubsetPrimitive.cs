@@ -153,7 +153,7 @@ public sealed class JsonSubsetPrimitive : IAdapterPrimitive
                 _volumeRemapper,
                 volumeRoots,
                 unresolvedVolumes,
-                PathRepresentation.JsonEscaped);
+                PathRepresentation.AutoDetect);
 
             var outputBytes = PrimitiveSupport.StageTextPayload(
                 capturedJson,

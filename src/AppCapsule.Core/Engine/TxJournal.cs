@@ -165,7 +165,10 @@ public sealed class TxJournal
     public async Task<TxJournalRecord?> GetLatestRollbackCandidateAsync(CancellationToken ct = default)
     {
         var all = await ListAsync(ct).ConfigureAwait(false);
-        return all.FirstOrDefault(static r => r.Status is TxStatus.Committed or TxStatus.Applying);
+        var newestNonRolledBack = all.FirstOrDefault(static r => r.Status != TxStatus.RolledBack);
+        return newestNonRolledBack is { Status: TxStatus.Committed or TxStatus.Applying or TxStatus.RollbackFailed }
+            ? newestNonRolledBack
+            : null;
     }
 
     private static void TryDeleteTemp(string tempPath)

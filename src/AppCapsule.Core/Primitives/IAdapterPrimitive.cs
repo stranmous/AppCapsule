@@ -122,6 +122,13 @@ internal static partial class PrimitiveSupport
 
     internal static bool TryDecodeStrictUtf8(ReadOnlySpan<byte> rawBytes, out string text)
     {
+        // Reject embedded NUL bytes as binary even though NUL is valid UTF-8.
+        if (rawBytes.IndexOf((byte)0) >= 0)
+        {
+            text = string.Empty;
+            return false;
+        }
+
         try
         {
             var span = rawBytes;
@@ -138,6 +145,50 @@ internal static partial class PrimitiveSupport
             text = string.Empty;
             return false;
         }
+    }
+
+    internal static bool TryReadFileUnderCap(
+        ICaptureSource source,
+        string filePath,
+        string logicalPath,
+        bool allowLargeAssets,
+        long maxBytes,
+        out byte[] bytes,
+        out string? warning)
+    {
+        using var stream = source.OpenRead(filePath);
+        if (!allowLargeAssets && stream.CanSeek && stream.Length > maxBytes)
+        {
+            bytes = [];
+            warning =
+                $"Skipped '{logicalPath}' ({stream.Length} bytes) because it exceeds the 50 MiB ({maxBytes} bytes) limit and allowLargeAssets is false.";
+            return false;
+        }
+
+        using var ms = stream.CanSeek
+            ? new MemoryStream(checked((int)Math.Min(stream.Length, int.MaxValue)))
+            : new MemoryStream();
+
+        var buffer = new byte[81920];
+        long totalRead = 0;
+        int read;
+        while ((read = stream.Read(buffer, 0, buffer.Length)) > 0)
+        {
+            totalRead += read;
+            if (!allowLargeAssets && totalRead > maxBytes)
+            {
+                bytes = [];
+                warning =
+                    $"Skipped '{logicalPath}' (exceeded {maxBytes} bytes / 50 MiB limit and allowLargeAssets is false).";
+                return false;
+            }
+
+            ms.Write(buffer, 0, read);
+        }
+
+        bytes = ms.ToArray();
+        warning = null;
+        return true;
     }
 
     internal static IReadOnlyDictionary<KnownFolderToken, string> GetKnownFoldersMap(ICaptureSource source)

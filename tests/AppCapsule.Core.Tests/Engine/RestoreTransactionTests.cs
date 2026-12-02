@@ -830,6 +830,356 @@ public sealed class RestoreTransactionTests : IDisposable
         Assert.Equal("{\"mode\":\"pro\"}", await File.ReadAllTextAsync(targetFile, ct));
     }
 
+    [Fact]
+    public async Task RollbackAsync_WhenNonElevatedAndTargetsElevatedTx_ThrowsBeforeMutatingTargetsOrJournal()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var harness = await CreateHarnessAsync(ct);
+
+        var srcUserFile = Path.Combine(_tempRoot, "src-appdata", "MixedUser", "prefs.json");
+        harness.Source.AddTextFile(srcUserFile, "{\"theme\":\"restored\"}");
+        harness.Source.AddRegistryTree(
+            RegistryRoot.Hkcu,
+            @"Software\AppCapsule_RollbackGate_User",
+            CreateTree(@"HKEY_CURRENT_USER\Software\AppCapsule_RollbackGate_User", ("Mode", RegistryValueKind.String, "Restored")));
+        harness.Source.AddRegistryTree(
+            RegistryRoot.Hklm,
+            @"SOFTWARE\Vendor\RollbackGateMachine",
+            CreateTree(@"HKEY_LOCAL_MACHINE\SOFTWARE\Vendor\RollbackGateMachine", ("Enabled", RegistryValueKind.DWord, "1")));
+
+        var userApp = new AdapterManifest
+        {
+            SchemaVersion = 1,
+            Id = "mixed-user",
+            Name = "Mixed User",
+            Category = AdapterCategory.Utility,
+            SupportLevel = SupportLevel.Verified,
+            Items =
+            [
+                new AdapterItem { Id = "prefs", Type = PrimitiveType.FileGlob, Path = "%APPDATA%/MixedUser/prefs.json" },
+                new AdapterItem { Id = "hkcu", Type = PrimitiveType.RegistrySubtree, RegistryKey = @"HKCU\Software\AppCapsule_RollbackGate_User" }
+            ]
+        };
+
+        var machineApp = new AdapterManifest
+        {
+            SchemaVersion = 1,
+            Id = "machine-gate",
+            Name = "Machine Gate",
+            Category = AdapterCategory.System,
+            SupportLevel = SupportLevel.Verified,
+            RequiresElevation = true,
+            Items =
+            [
+                new AdapterItem { Id = "hklm", Type = PrimitiveType.RegistrySubtree, RegistryKey = @"HKLM\SOFTWARE\Vendor\RollbackGateMachine" }
+            ]
+        };
+
+        var captured = await harness.CaptureAsync([userApp, machineApp], ct);
+
+        var targetUserFile = Path.Combine(_tempRoot, "target-appdata", "MixedUser", "prefs.json");
+        Directory.CreateDirectory(Path.GetDirectoryName(targetUserFile)!);
+        await File.WriteAllTextAsync(targetUserFile, "{\"theme\":\"original\"}", ct);
+        harness.TargetState.SetRegistryTree(
+            RegistryRoot.Hkcu,
+            @"Software\AppCapsule_RollbackGate_User",
+            CreateTree(@"HKEY_CURRENT_USER\Software\AppCapsule_RollbackGate_User", ("Mode", RegistryValueKind.String, "Original")));
+        harness.TargetState.SetRegistryTree(
+            RegistryRoot.Hklm,
+            @"SOFTWARE\Vendor\RollbackGateMachine",
+            CreateTree(@"HKEY_LOCAL_MACHINE\SOFTWARE\Vendor\RollbackGateMachine", ("Enabled", RegistryValueKind.DWord, "0")));
+
+        var plan = await harness.Planner.PlanAsync(
+            new RestorePlanRequest
+            {
+                SnapshotId = captured.Snapshot.SnapshotId,
+                TargetSource = harness.TargetSource,
+                Adapters = [userApp, machineApp]
+            },
+            ct);
+
+        harness.RestoreTarget.IsElevated = true;
+        var execResult = await harness.Coordinator.ExecuteAsync(plan, ct);
+        Assert.True(execResult.Succeeded);
+        Assert.NotNull(execResult.TxId);
+        Assert.Equal("{\"theme\":\"restored\"}", await File.ReadAllTextAsync(targetUserFile, ct));
+
+        // Drop elevation before rollback: RollbackAsync must fail fast BEFORE mutating user file, HKCU, or journal.
+        harness.RestoreTarget.IsElevated = false;
+        harness.RestoreTarget.WrittenFilePaths.Clear();
+        harness.RestoreTarget.AppliedRegistryKeys.Clear();
+
+        var ex = await Assert.ThrowsAsync<ElevationRequiredException>(() =>
+            harness.Coordinator.RollbackAsync(execResult.TxId, ct));
+        Assert.Contains("machine-gate", ex.ElevatedAdapterIds);
+
+        Assert.Equal("{\"theme\":\"restored\"}", await File.ReadAllTextAsync(targetUserFile, ct));
+        var hkcuAfter = harness.TargetState.GetRegistryTree(RegistryRoot.Hkcu, @"Software\AppCapsule_RollbackGate_User");
+        Assert.Equal("Restored", Assert.Single(hkcuAfter!.Keys[""]).ValueData);
+        Assert.Empty(harness.RestoreTarget.WrittenFilePaths);
+        var journal = await new TxJournal(harness.Paths).ReadAsync(execResult.TxId, ct);
+        Assert.NotNull(journal);
+        Assert.Equal(TxStatus.Committed, journal.Status);
+
+        // Also verify fallback RollbackFromUndoSnapshotOnlyAsync gates on elevated HKLM/ProgramFiles entries.
+        File.Delete(new TxJournal(harness.Paths).GetJournalPath(execResult.TxId));
+        var fallbackEx = await Assert.ThrowsAsync<ElevationRequiredException>(() =>
+            harness.Coordinator.RollbackAsync(ct: ct));
+        Assert.Contains("machine-gate", fallbackEx.ElevatedAdapterIds);
+        Assert.Equal("{\"theme\":\"restored\"}", await File.ReadAllTextAsync(targetUserFile, ct));
+    }
+
+    [Fact]
+    public async Task RollbackAsync_DoesNotSkipNewerRollbackFailedTx_ToRollBackOlderCommittedTx()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var harness = await CreateHarnessAsync(ct);
+
+        var file1Src = Path.Combine(_tempRoot, "src-appdata", "TxOne", "a.txt");
+        var file2Src = Path.Combine(_tempRoot, "src-appdata", "TxTwo", "b.txt");
+        harness.Source.AddTextFile(file1Src, "tx1-new");
+        harness.Source.AddTextFile(file2Src, "tx2-new");
+
+        var app1 = new AdapterManifest
+        {
+            SchemaVersion = 1,
+            Id = "tx-one",
+            Name = "Tx One",
+            Category = AdapterCategory.Utility,
+            SupportLevel = SupportLevel.Verified,
+            Items = [new AdapterItem { Id = "a", Type = PrimitiveType.FileGlob, Path = "%APPDATA%/TxOne/a.txt" }]
+        };
+        var app2 = new AdapterManifest
+        {
+            SchemaVersion = 1,
+            Id = "tx-two",
+            Name = "Tx Two",
+            Category = AdapterCategory.Utility,
+            SupportLevel = SupportLevel.Verified,
+            Items = [new AdapterItem { Id = "b", Type = PrimitiveType.FileGlob, Path = "%APPDATA%/TxTwo/b.txt" }]
+        };
+
+        var snap = await harness.CaptureAsync([app1, app2], ct);
+
+        var file1Target = Path.Combine(_tempRoot, "target-appdata", "TxOne", "a.txt");
+        var file2Target = Path.Combine(_tempRoot, "target-appdata", "TxTwo", "b.txt");
+        Directory.CreateDirectory(Path.GetDirectoryName(file1Target)!);
+        Directory.CreateDirectory(Path.GetDirectoryName(file2Target)!);
+        await File.WriteAllTextAsync(file1Target, "tx1-orig", ct);
+        await File.WriteAllTextAsync(file2Target, "tx2-orig", ct);
+
+        var plan1 = await harness.Planner.PlanAsync(
+            new RestorePlanRequest { SnapshotId = snap.Snapshot.SnapshotId, TargetSource = harness.TargetSource, Adapters = [app1, app2], AdapterFilter = ["tx-one"] },
+            ct);
+        var exec1 = await harness.Coordinator.ExecuteAsync(plan1, ct);
+        Assert.True(exec1.Succeeded);
+
+        // Ensure tx2 has strictly newer timestamp/id than tx1.
+        await Task.Delay(20, ct);
+
+        var plan2 = await harness.Planner.PlanAsync(
+            new RestorePlanRequest { SnapshotId = snap.Snapshot.SnapshotId, TargetSource = harness.TargetSource, Adapters = [app1, app2], AdapterFilter = ["tx-two"] },
+            ct);
+        var exec2 = await harness.Coordinator.ExecuteAsync(plan2, ct);
+        Assert.True(exec2.Succeeded);
+
+        // Force rollback of tx2 to fail once, leaving tx2 in TxStatus.RollbackFailed while tx1 is Committed.
+        harness.RestoreTarget.OnWriteFile = path =>
+        {
+            if (path.EndsWith("b.txt", StringComparison.OrdinalIgnoreCase))
+            {
+                throw new IOException("Transient lock on b.txt");
+            }
+        };
+
+        var failedRollback = await harness.Coordinator.RollbackAsync(exec2.TxId, ct);
+        Assert.Equal(RestoreExecutionStatus.RollbackFailed, failedRollback.Status);
+
+        var journalStore = new TxJournal(harness.Paths);
+        var candidate = await journalStore.GetLatestRollbackCandidateAsync(ct);
+        Assert.NotNull(candidate);
+        Assert.Equal(exec2.TxId, candidate.TxId);
+        Assert.Equal(TxStatus.RollbackFailed, candidate.Status);
+
+        // Calling RollbackAsync(null) while tx2 still fails must NOT skip tx2 to roll back tx1!
+        var secondFail = await harness.Coordinator.RollbackAsync(ct: ct);
+        Assert.Equal(RestoreExecutionStatus.RollbackFailed, secondFail.Status);
+        Assert.Equal(exec2.TxId, secondFail.TxId);
+        Assert.Equal("tx1-new", await File.ReadAllTextAsync(file1Target, ct));
+        Assert.Equal(TxStatus.Committed, (await journalStore.ReadAsync(exec1.TxId!, ct))!.Status);
+
+        // Once transient fault clears, RollbackAsync(null) cleanly finishes rolling back tx2 without touching tx1.
+        harness.RestoreTarget.OnWriteFile = null;
+        var recovered = await harness.Coordinator.RollbackAsync(ct: ct);
+        Assert.True(recovered.Succeeded);
+        Assert.Equal(RestoreExecutionStatus.RolledBack, recovered.Status);
+        Assert.Equal(exec2.TxId, recovered.TxId);
+        Assert.Equal("tx2-orig", await File.ReadAllTextAsync(file2Target, ct));
+        Assert.Equal("tx1-new", await File.ReadAllTextAsync(file1Target, ct));
+        Assert.Equal(TxStatus.Committed, (await journalStore.ReadAsync(exec1.TxId!, ct))!.Status);
+    }
+
+    [Fact]
+    public async Task ExecuteAsync_WhenPhase3StagingFails_LeavesNoOrphanPreRestoreUndoAndRollbackReturnsNothingToRollback()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var harness = await CreateHarnessAsync(ct);
+
+        var srcFile = Path.Combine(_tempRoot, "src-appdata", "StageFailApp", "cfg.json");
+        harness.Source.AddTextFile(srcFile, "{\"v\":2}");
+
+        var manifest = new AdapterManifest
+        {
+            SchemaVersion = 1,
+            Id = "stage-fail-app",
+            Name = "Stage Fail App",
+            Category = AdapterCategory.Utility,
+            SupportLevel = SupportLevel.Verified,
+            Items = [new AdapterItem { Id = "cfg", Type = PrimitiveType.FileGlob, Path = "%APPDATA%/StageFailApp/cfg.json" }]
+        };
+
+        var captured = await harness.CaptureAsync([manifest], ct);
+        var targetFile = Path.Combine(_tempRoot, "target-appdata", "StageFailApp", "cfg.json");
+        Directory.CreateDirectory(Path.GetDirectoryName(targetFile)!);
+        await File.WriteAllTextAsync(targetFile, "{\"v\":1}", ct);
+
+        var plan = await harness.Planner.PlanAsync(
+            new RestorePlanRequest { SnapshotId = captured.Snapshot.SnapshotId, TargetSource = harness.TargetSource, Adapters = [manifest] },
+            ct);
+
+        // Block staging directory creation by replacing vault/staging with a file.
+        if (Directory.Exists(harness.Paths.StagingDir))
+        {
+            Directory.Delete(harness.Paths.StagingDir, recursive: true);
+        }
+        await File.WriteAllTextAsync(harness.Paths.StagingDir, "blocking-file", ct);
+
+        await Assert.ThrowsAnyAsync<IOException>(() => harness.Coordinator.ExecuteAsync(plan, ct));
+
+        Assert.Null(await harness.Repository.GetLatestUndoSnapshotAsync(ct));
+        Assert.Empty(await new TxJournal(harness.Paths).ListAsync(ct));
+        Assert.Equal("{\"v\":1}", await File.ReadAllTextAsync(targetFile, ct));
+
+        var undo = await harness.Coordinator.RollbackAsync(ct: ct);
+        Assert.False(undo.Succeeded);
+        Assert.Equal(RestoreExecutionStatus.NothingToRollback, undo.Status);
+        Assert.Equal("{\"v\":1}", await File.ReadAllTextAsync(targetFile, ct));
+    }
+
+    [Fact]
+    public async Task RestorePlanner_PlanAsync_IsolatesMalformedTargetXmlAndStageJsonExceptionIntoValidationErrors()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var paths = new VaultPaths(Path.Combine(_tempRoot, $"vault-badstage-{Guid.NewGuid():N}"));
+        var repo = new VaultRepository(paths);
+        await repo.InitializeAsync(ct);
+        var blobStore = new BlobStore(paths);
+
+        var source = new DiskBackedTestSource(
+            Path.Combine(_tempRoot, "src-bad-user"),
+            Path.Combine(_tempRoot, "src-bad-appdata"),
+            Path.Combine(_tempRoot, "src-bad-localappdata"));
+        var targetState = new TargetMutableState();
+        var targetSource = new DiskBackedTestSource(
+            Path.Combine(_tempRoot, "target-bad-user"),
+            Path.Combine(_tempRoot, "target-bad-appdata"),
+            Path.Combine(_tempRoot, "target-bad-localappdata"),
+            targetState);
+        var restoreTarget = new MockRestoreTarget(targetState);
+
+        var hooks = new Dictionary<string, Hooks.ICustomAdapterHook>(StringComparer.Ordinal)
+        {
+            ["json-throwing-hook"] = new JsonThrowingStageHook()
+        };
+
+        var orchestrator = new CaptureOrchestrator(repo, blobStore, hooks);
+        var planner = new RestorePlanner(repo, blobStore, hooks, restoreTarget: restoreTarget);
+        var coordinator = new RestoreTransactionCoordinator(paths, repo, blobStore, targetSource, restoreTarget);
+
+        source.AddTextFile(Path.Combine(_tempRoot, "src-bad-appdata", "BadTargetApp", "config.xml"), "<Config><Theme>Dark</Theme></Config>");
+
+        var manifest = new AdapterManifest
+        {
+            SchemaVersion = 1,
+            Id = "bad-target-app",
+            Name = "Bad Target App",
+            Category = AdapterCategory.Utility,
+            SupportLevel = SupportLevel.Verified,
+            Items =
+            [
+                new AdapterItem
+                {
+                    Id = "json-stage-err",
+                    Type = PrimitiveType.CustomHook,
+                    HookId = "json-throwing-hook"
+                },
+                new AdapterItem
+                {
+                    Id = "xml-merge",
+                    Type = PrimitiveType.XmlXPath,
+                    Path = "%APPDATA%/BadTargetApp/config.xml",
+                    XPaths = ["/Config/Theme"]
+                }
+            ]
+        };
+
+        var captured = await orchestrator.CaptureAsync(
+            new CaptureRequest { Source = source, Adapters = [manifest] },
+            ct);
+
+        var targetXml = Path.Combine(_tempRoot, "target-bad-appdata", "BadTargetApp", "config.xml");
+        Directory.CreateDirectory(Path.GetDirectoryName(targetXml)!);
+        await File.WriteAllTextAsync(targetXml, "<Config><Unclosed>", ct);
+
+        var plan = await planner.PlanAsync(
+            new RestorePlanRequest
+            {
+                SnapshotId = captured.Snapshot.SnapshotId,
+                TargetSource = targetSource,
+                Adapters = [manifest]
+            },
+            ct);
+
+        Assert.Equal(2, plan.ValidationErrors.Count);
+        Assert.Contains(plan.ValidationErrors, e => e.Contains("json-stage-err", StringComparison.Ordinal));
+        Assert.Contains(plan.ValidationErrors, e => e.Contains("xml-merge", StringComparison.Ordinal));
+
+        var exec = await coordinator.ExecuteAsync(plan, ct);
+        Assert.False(exec.Succeeded);
+        Assert.Equal(RestoreExecutionStatus.ValidationFailed, exec.Status);
+    }
+
+    private sealed class JsonThrowingStageHook : Hooks.ICustomAdapterHook
+    {
+        public string HookId => "json-throwing-hook";
+
+        public Task<PrimitiveCaptureResult> CaptureAsync(
+            AdapterManifest manifest,
+            AdapterItem item,
+            ICaptureSource source,
+            TokenizationContext tokenization,
+            CancellationToken ct) =>
+            Task.FromResult(new PrimitiveCaptureResult
+            {
+                Payloads =
+                [
+                    new CapturedPayload(item.Id, "hook://bad/data.json", EntryKind.Metadata, "{bad"u8.ToArray(), AppCapsule.Core.Diff.SemanticFormat.Json)
+                ]
+            });
+
+        public Task<RestoreStageResult> StageRestoreAsync(
+            AdapterManifest manifest,
+            AdapterItem item,
+            IReadOnlyList<CapturedPayload> payloads,
+            ICaptureSource targetSource,
+            IReadOnlyDictionary<string, string> volumeRoots,
+            CancellationToken ct)
+        {
+            using var _ = System.Text.Json.JsonDocument.Parse("{bad");
+            return Task.FromResult(new RestoreStageResult());
+        }
+    }
+
     private async Task<TestHarness> CreateHarnessAsync(CancellationToken ct)
     {
         var paths = new VaultPaths(Path.Combine(_tempRoot, $"vault-{Guid.NewGuid():N}"));

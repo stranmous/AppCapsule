@@ -15,7 +15,7 @@ namespace AppCapsule.Core.Primitives;
 public sealed partial class PathRewritePrimitive : IAdapterPrimitive
 {
     [GeneratedRegex(
-        @"\{\{(?:APPDATA|LOCALAPPDATA|USERPROFILE|PROGRAMDATA|PROGRAMFILES|PROGRAMFILESX86|VOLUME:[^}\r\n]+|FOREIGN_VOLUME:[^}\r\n]+)\}\}(?:[^""'\r\n<>|?*,\]]*)",
+        @"\{\{(?:APPDATA|LOCALAPPDATA|USERPROFILE|PROGRAMDATA|PROGRAMFILES|PROGRAMFILESX86|VOLUME:[^}\r\n]+|FOREIGN_VOLUME:[^}\r\n]+)\}\}(?:[^""'\r\n<>|?*,\}\]]*)",
         RegexOptions.CultureInvariant)]
     private static partial Regex TokenizedPathReferenceRegex();
 
@@ -57,19 +57,15 @@ public sealed partial class PathRewritePrimitive : IAdapterPrimitive
         }
 
         var payloads = new List<CapturedPayload>();
+        var warnings = new List<string>();
         var checklist = new List<string>();
         var referencedVolumes = new List<VolumeAliasRecord>();
         var seenVolumes = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var isPartial = false;
 
         foreach (var filePath in matchedFiles)
         {
             ct.ThrowIfCancellationRequested();
-
-            string rawText;
-            using (var stream = source.OpenRead(filePath))
-            {
-                rawText = PrimitiveSupport.ReadAllTextDetectEncoding(stream, out _);
-            }
 
             var logicalPath = PrimitiveSupport.BuildLogicalPath(
                 manifest,
@@ -77,6 +73,31 @@ public sealed partial class PathRewritePrimitive : IAdapterPrimitive
                 filePath,
                 tokenization,
                 _pathTokenizer);
+
+            if (!PrimitiveSupport.TryReadFileUnderCap(
+                    source,
+                    filePath,
+                    logicalPath,
+                    item.AllowLargeAssets,
+                    FileGlobPrimitive.MaxDefaultFileBytes,
+                    out var rawBytes,
+                    out var sizeWarning))
+            {
+                isPartial = true;
+                if (!string.IsNullOrEmpty(sizeWarning))
+                {
+                    warnings.Add(sizeWarning);
+                }
+
+                continue;
+            }
+
+            if (!PrimitiveSupport.TryDecodeStrictUtf8(rawBytes, out var rawText))
+            {
+                isPartial = true;
+                warnings.Add($"Skipped binary or non-UTF-8 file '{logicalPath}' during path-rewrite capture.");
+                continue;
+            }
 
             var format = PrimitiveSupport.InferSemanticFormatFromPath(filePath);
             var scanFormat = format switch
@@ -112,8 +133,10 @@ public sealed partial class PathRewritePrimitive : IAdapterPrimitive
         return Task.FromResult(new PrimitiveCaptureResult
         {
             Payloads = payloads.AsReadOnly(),
+            Warnings = warnings.AsReadOnly(),
             Checklist = checklist.AsReadOnly(),
-            ReferencedVolumes = referencedVolumes.AsReadOnly()
+            ReferencedVolumes = referencedVolumes.AsReadOnly(),
+            IsPartial = isPartial
         });
     }
 

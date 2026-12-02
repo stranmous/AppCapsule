@@ -74,7 +74,14 @@ public sealed class FileGlobPrimitive : IAdapterPrimitive
                 tokenization,
                 _pathTokenizer);
 
-            if (!TryReadFileUnderCap(source, filePath, logicalPath, item.AllowLargeAssets, out var rawBytes, out var sizeWarning))
+            if (!PrimitiveSupport.TryReadFileUnderCap(
+                    source,
+                    filePath,
+                    logicalPath,
+                    item.AllowLargeAssets,
+                    MaxDefaultFileBytes,
+                    out var rawBytes,
+                    out var sizeWarning))
             {
                 isPartial = true;
                 if (!string.IsNullOrEmpty(sizeWarning))
@@ -221,48 +228,5 @@ public sealed class FileGlobPrimitive : IAdapterPrimitive
             UnresolvedVolumeAliases = unresolvedVolumes.AsReadOnly(),
             Warnings = warnings.AsReadOnly()
         });
-    }
-
-    private static bool TryReadFileUnderCap(
-        ICaptureSource source,
-        string filePath,
-        string logicalPath,
-        bool allowLargeAssets,
-        out byte[] bytes,
-        out string? warning)
-    {
-        using var stream = source.OpenRead(filePath);
-        if (!allowLargeAssets && stream.CanSeek && stream.Length > MaxDefaultFileBytes)
-        {
-            bytes = [];
-            warning =
-                $"Skipped '{logicalPath}' ({stream.Length} bytes) because it exceeds the 50 MiB ({MaxDefaultFileBytes} bytes) limit and allowLargeAssets is false.";
-            return false;
-        }
-
-        using var ms = stream.CanSeek
-            ? new MemoryStream(checked((int)Math.Min(stream.Length, int.MaxValue)))
-            : new MemoryStream();
-
-        var buffer = new byte[81920];
-        long totalRead = 0;
-        int read;
-        while ((read = stream.Read(buffer, 0, buffer.Length)) > 0)
-        {
-            totalRead += read;
-            if (!allowLargeAssets && totalRead > MaxDefaultFileBytes)
-            {
-                bytes = [];
-                warning =
-                    $"Skipped '{logicalPath}' (exceeded {MaxDefaultFileBytes} bytes / 50 MiB limit and allowLargeAssets is false).";
-                return false;
-            }
-
-            ms.Write(buffer, 0, read);
-        }
-
-        bytes = ms.ToArray();
-        warning = null;
-        return true;
     }
 }

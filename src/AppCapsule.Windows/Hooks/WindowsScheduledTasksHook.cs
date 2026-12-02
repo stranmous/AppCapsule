@@ -160,9 +160,17 @@ public sealed class WindowsScheduledTasksHook : ICustomAdapterHook
         }
 
         var localAppData = targetSource.ResolveKnownFolder(KnownFolderToken.LocalAppData);
-        var tasksExportRoot = string.IsNullOrWhiteSpace(localAppData)
-            ? null
-            : Path.Combine(localAppData, "AppCapsule", "tasks");
+        string? tasksExportRootFull = null;
+        if (!string.IsNullOrWhiteSpace(localAppData))
+        {
+            var tasksExportRoot = Path.Combine(localAppData, "AppCapsule", "tasks");
+            tasksExportRootFull = Path.GetFullPath(tasksExportRoot);
+            if (!tasksExportRootFull.EndsWith(Path.DirectorySeparatorChar))
+            {
+                tasksExportRootFull += Path.DirectorySeparatorChar;
+            }
+        }
+
         var targetFolders = WindowsRegistryHelper.GetKnownFoldersMap(targetSource);
 
         var fileWrites = new List<StagedFileWrite>();
@@ -179,7 +187,42 @@ public sealed class WindowsScheduledTasksHook : ICustomAdapterHook
                 ? payload.LogicalPath[LogicalPrefix.Length..]
                 : payload.LogicalPath;
 
-            var relWin = relLogical.Replace('/', '\\').TrimStart('\\');
+            var relWithBackslashes = relLogical.Replace('/', '\\');
+            if (relWithBackslashes.StartsWith(@"\\", StringComparison.Ordinal))
+            {
+                warnings.Add($"Skipped scheduled task payload '{payload.LogicalPath}' because UNC paths are not allowed.");
+                continue;
+            }
+
+            var relWin = relWithBackslashes.TrimStart('\\');
+            if (!IsValidRelativeTaskPath(relWin))
+            {
+                warnings.Add($"Skipped scheduled task payload '{payload.LogicalPath}' because its relative path is empty, rooted, or contains path traversal segments.");
+                continue;
+            }
+
+            string? targetFile = null;
+            if (tasksExportRootFull is not null)
+            {
+                try
+                {
+                    var candidate = Path.GetFullPath(Path.Combine(tasksExportRootFull, relWin));
+                    if (!candidate.StartsWith(tasksExportRootFull, StringComparison.OrdinalIgnoreCase) ||
+                        candidate.Length <= tasksExportRootFull.Length)
+                    {
+                        warnings.Add($"Skipped scheduled task payload '{payload.LogicalPath}' because its path escapes '{tasksExportRootFull}'.");
+                        continue;
+                    }
+
+                    targetFile = candidate;
+                }
+                catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException)
+                {
+                    warnings.Add($"Skipped scheduled task payload '{payload.LogicalPath}' due to invalid path: {ex.Message}");
+                    continue;
+                }
+            }
+
             var taskUri = "\\" + (relWin.EndsWith(".xml", StringComparison.OrdinalIgnoreCase)
                 ? relWin[..^4]
                 : relWin);
@@ -195,9 +238,8 @@ public sealed class WindowsScheduledTasksHook : ICustomAdapterHook
                     PathRepresentation.WindowsBackslash);
             }
 
-            if (tasksExportRoot is not null)
+            if (targetFile is not null)
             {
-                var targetFile = Path.Combine(tasksExportRoot, relWin);
                 fileWrites.Add(new StagedFileWrite(
                     targetFile,
                     Encoding.UTF8.GetBytes(xmlText),
@@ -225,6 +267,35 @@ public sealed class WindowsScheduledTasksHook : ICustomAdapterHook
             Warnings = warnings.AsReadOnly(),
             Checklist = checklist.AsReadOnly()
         };
+    }
+
+    private static bool IsValidRelativeTaskPath(string relWin)
+    {
+        if (string.IsNullOrWhiteSpace(relWin) ||
+            Path.IsPathRooted(relWin) ||
+            relWin.Contains(':', StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        var segments = relWin.Split('\\', StringSplitOptions.RemoveEmptyEntries);
+        if (segments.Length == 0)
+        {
+            return false;
+        }
+
+        foreach (var segment in segments)
+        {
+            var trimmed = segment.Trim();
+            if (trimmed.Length == 0 ||
+                string.Equals(trimmed, ".", StringComparison.Ordinal) ||
+                string.Equals(trimmed, "..", StringComparison.Ordinal))
+            {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     private static string? ExtractTaskUri(XElement taskElement)

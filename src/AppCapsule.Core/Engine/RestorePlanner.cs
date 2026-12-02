@@ -1,5 +1,7 @@
 using System.Globalization;
+using System.Text.Json;
 using System.Text.RegularExpressions;
+using System.Xml;
 using AppCapsule.Core.Adapters;
 using AppCapsule.Core.Diff;
 using AppCapsule.Core.Hooks;
@@ -425,8 +427,24 @@ public sealed partial class RestorePlanner
                 continue;
             }
 
-            var stageResult = await ExecuteItemStageAsync(manifest, item, payloads, targetSource, volumeRoots, ct)
-                .ConfigureAwait(false);
+            RestoreStageResult stageResult;
+            try
+            {
+                stageResult = await ExecuteItemStageAsync(manifest, item, payloads, targetSource, volumeRoots, ct)
+                    .ConfigureAwait(false);
+            }
+            catch (OperationCanceledException)
+            {
+                throw;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or JsonException or XmlException)
+            {
+                EngineSupport.AddUniqueStrings(
+                    aggregate.ValidationErrors,
+                    [$"Failed to stage '{manifest.Id}' item '{item.Id}': {ex.Message}"],
+                    StringComparer.Ordinal);
+                continue;
+            }
 
             foreach (var fw in stageResult.FileWrites)
             {

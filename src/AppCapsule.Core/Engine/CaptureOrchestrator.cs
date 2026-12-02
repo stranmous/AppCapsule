@@ -9,6 +9,7 @@ using AppCapsule.Core.Paths;
 using AppCapsule.Core.Primitives;
 using AppCapsule.Core.Sources;
 using AppCapsule.Core.Vault;
+using Microsoft.Data.Sqlite;
 
 namespace AppCapsule.Core.Engine;
 
@@ -289,7 +290,7 @@ public sealed class CaptureOrchestrator
             {
                 throw;
             }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or JsonException or XmlException or ArgumentException or NotSupportedException)
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or JsonException or XmlException or ArgumentException or NotSupportedException or SqliteException)
             {
                 anyItemFailed = true;
                 isPartial = true;

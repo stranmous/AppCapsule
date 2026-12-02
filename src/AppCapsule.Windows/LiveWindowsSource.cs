@@ -47,7 +47,7 @@ public sealed class LiveWindowsSource : ICaptureSource
             string.Equals(targetUsername.Trim(), currentUser, StringComparison.OrdinalIgnoreCase))
         {
             _effectiveUsername = currentUser;
-            _targetUserSid = TryGetCurrentUserSid();
+            _targetUserSid = WindowsRegistryHelper.TryGetCurrentUserSid();
             _isTargetDifferentUser = false;
             _knownFolders = BuildKnownFolders(currentProfile, currentAppData, currentLocalAppData);
         }
@@ -154,7 +154,7 @@ public sealed class LiveWindowsSource : ICaptureSource
                     label = drive.VolumeLabel.Trim();
                 }
             }
-            catch (IOException)
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
                 label = null;
             }
@@ -964,58 +964,20 @@ public sealed class LiveWindowsSource : ICaptureSource
         string targetUsername,
         string currentProfilePath)
     {
-        try
+        var profileMatch = WindowsRegistryHelper.TryFindProfileInRegistry(targetUsername, requireExistingDirectory: true);
+        if (profileMatch is not null)
         {
-            using var profileList = Registry.LocalMachine.OpenSubKey(
-                @"SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList",
-                writable: false);
-            if (profileList is not null)
-            {
-                foreach (var sid in profileList.GetSubKeyNames())
-                {
-                    using var entry = profileList.OpenSubKey(sid, writable: false);
-                    var rawPath = entry?.GetValue("ProfileImagePath", null, RegistryValueOptions.DoNotExpandEnvironmentNames) as string;
-                    if (string.IsNullOrWhiteSpace(rawPath))
-                    {
-                        continue;
-                    }
-
-                    var expanded = Environment.ExpandEnvironmentVariables(rawPath).TrimEnd('\\');
-                    var leaf = Path.GetFileName(expanded);
-                    if (string.Equals(leaf, targetUsername, StringComparison.OrdinalIgnoreCase) &&
-                        Directory.Exists(expanded))
-                    {
-                        return (expanded, sid);
-                    }
-                }
-            }
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Security.SecurityException)
-        {
-            // Fall through to standard C:\Users\<username> probe.
+            return profileMatch.Value;
         }
 
         var usersRoot = Path.GetDirectoryName(currentProfilePath.TrimEnd('\\')) ?? @"C:\Users";
         var candidate = Path.Combine(usersRoot, targetUsername);
         if (Directory.Exists(candidate))
         {
-            return (candidate, null);
+            return (candidate, WindowsRegistryHelper.TryTranslateUsernameToSid(targetUsername));
         }
 
         throw new DirectoryNotFoundException($"Target Windows user profile for '{targetUsername}' was not found.");
-    }
-
-    private static string? TryGetCurrentUserSid()
-    {
-        try
-        {
-            using var identity = WindowsIdentity.GetCurrent();
-            return identity.User?.Value;
-        }
-        catch (Exception ex) when (ex is System.Security.SecurityException or Win32Exception)
-        {
-            return null;
-        }
     }
 
     private static string ReadWindowsVersionString()
@@ -1325,12 +1287,93 @@ internal static partial class WindowsRegistryHelper
         return new RegistryTreeSnapshot(rootPath, keys);
     }
 
+    internal static (bool IsTargetDifferentUser, string? TargetUserSid) ResolveTargetUserContext(string? targetUsername)
+    {
+        var currentUser = Environment.UserName;
+        if (string.IsNullOrWhiteSpace(targetUsername) ||
+            string.Equals(targetUsername.Trim(), currentUser, StringComparison.OrdinalIgnoreCase))
+        {
+            return (false, TryGetCurrentUserSid());
+        }
+
+        var requestedUser = targetUsername.Trim();
+        var profileMatch = TryFindProfileInRegistry(requestedUser, requireExistingDirectory: false);
+        var sid = profileMatch?.Sid ?? TryTranslateUsernameToSid(requestedUser);
+        return (true, sid);
+    }
+
+    internal static (string ProfilePath, string? Sid)? TryFindProfileInRegistry(
+        string targetUsername,
+        bool requireExistingDirectory)
+    {
+        try
+        {
+            using var profileList = Registry.LocalMachine.OpenSubKey(
+                @"SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList",
+                writable: false);
+            if (profileList is not null)
+            {
+                foreach (var sid in profileList.GetSubKeyNames())
+                {
+                    using var entry = profileList.OpenSubKey(sid, writable: false);
+                    var rawPath = entry?.GetValue("ProfileImagePath", null, RegistryValueOptions.DoNotExpandEnvironmentNames) as string;
+                    if (string.IsNullOrWhiteSpace(rawPath))
+                    {
+                        continue;
+                    }
+
+                    var expanded = Environment.ExpandEnvironmentVariables(rawPath).TrimEnd('\\');
+                    var leaf = Path.GetFileName(expanded);
+                    if (string.Equals(leaf, targetUsername, StringComparison.OrdinalIgnoreCase) &&
+                        (!requireExistingDirectory || Directory.Exists(expanded)))
+                    {
+                        return (expanded, sid);
+                    }
+                }
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Security.SecurityException)
+        {
+            // Fall through when ProfileList is inaccessible.
+        }
+
+        return null;
+    }
+
+    internal static string? TryGetCurrentUserSid()
+    {
+        try
+        {
+            using var identity = WindowsIdentity.GetCurrent();
+            return identity.User?.Value;
+        }
+        catch (Exception ex) when (ex is System.Security.SecurityException or Win32Exception)
+        {
+            return null;
+        }
+    }
+
+    internal static string? TryTranslateUsernameToSid(string targetUsername)
+    {
+        try
+        {
+            var account = new NTAccount(targetUsername);
+            return account.Translate(typeof(SecurityIdentifier)).Value;
+        }
+        catch (Exception ex) when (ex is IdentityNotMappedException or SystemException)
+        {
+            return null;
+        }
+    }
+
     internal static void ApplySubtree(
         RegistryRoot root,
         string subKeyPath,
         RegistryTreeSnapshot tree,
         RestoreMode mode,
-        bool skipScrubSentinel = true)
+        bool skipScrubSentinel = true,
+        bool isTargetDifferentUser = false,
+        string? targetUserSid = null)
     {
         ArgumentNullException.ThrowIfNull(tree);
         var normalizedSubKey = NormalizeSubKeyPath(subKeyPath);
@@ -1339,8 +1382,7 @@ internal static partial class WindowsRegistryHelper
             throw new ArgumentException("Target registry subkey path must not be empty.", nameof(subKeyPath));
         }
 
-        var hive = root == RegistryRoot.Hkcu ? RegistryHive.CurrentUser : RegistryHive.LocalMachine;
-        using var baseKey = RegistryKey.OpenBaseKey(hive, RegistryView.Default);
+        using var baseKey = OpenTargetRegistryBaseKey(root, isTargetDifferentUser, targetUserSid);
 
         if (mode == RestoreMode.Replace)
         {
@@ -1368,7 +1410,9 @@ internal static partial class WindowsRegistryHelper
     internal static void RestoreFromSnapshot(
         RegistryRoot root,
         string subKeyPath,
-        RegistryTreeSnapshot? previousTree)
+        RegistryTreeSnapshot? previousTree,
+        bool isTargetDifferentUser = false,
+        string? targetUserSid = null)
     {
         var normalizedSubKey = NormalizeSubKeyPath(subKeyPath);
         if (string.IsNullOrWhiteSpace(normalizedSubKey))
@@ -1378,13 +1422,61 @@ internal static partial class WindowsRegistryHelper
 
         if (previousTree is null)
         {
-            var hive = root == RegistryRoot.Hkcu ? RegistryHive.CurrentUser : RegistryHive.LocalMachine;
-            using var baseKey = RegistryKey.OpenBaseKey(hive, RegistryView.Default);
+            using var baseKey = OpenTargetRegistryBaseKey(root, isTargetDifferentUser, targetUserSid);
             baseKey.DeleteSubKeyTree(normalizedSubKey, throwOnMissingSubKey: false);
             return;
         }
 
-        ApplySubtree(root, normalizedSubKey, previousTree, RestoreMode.Replace, skipScrubSentinel: false);
+        ApplySubtree(
+            root,
+            normalizedSubKey,
+            previousTree,
+            RestoreMode.Replace,
+            skipScrubSentinel: false,
+            isTargetDifferentUser: isTargetDifferentUser,
+            targetUserSid: targetUserSid);
+    }
+
+    private static RegistryKey OpenTargetRegistryBaseKey(
+        RegistryRoot root,
+        bool isTargetDifferentUser,
+        string? targetUserSid)
+    {
+        if (root == RegistryRoot.Hklm)
+        {
+            return RegistryKey.OpenBaseKey(RegistryHive.LocalMachine, RegistryView.Default);
+        }
+
+        if (!isTargetDifferentUser)
+        {
+            return RegistryKey.OpenBaseKey(RegistryHive.CurrentUser, RegistryView.Default);
+        }
+
+        if (string.IsNullOrWhiteSpace(targetUserSid))
+        {
+            throw new InvalidOperationException(
+                "Cannot write or roll back HKCU registry keys for alternate --target-user because the target user SID could not be resolved; refusing to fall back to HKEY_CURRENT_USER.");
+        }
+
+        var trimmedSid = targetUserSid.Trim();
+        try
+        {
+            using var usersBase = RegistryKey.OpenBaseKey(RegistryHive.Users, RegistryView.Default);
+            var userRoot = usersBase.OpenSubKey(trimmedSid, writable: true);
+            if (userRoot is null)
+            {
+                throw new InvalidOperationException(
+                    $"Target user registry hive 'HKEY_USERS\\{trimmedSid}' is not mounted or cannot be opened writable; refusing to fall back to HKEY_CURRENT_USER.");
+            }
+
+            return userRoot;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Security.SecurityException)
+        {
+            throw new InvalidOperationException(
+                $"Failed to open writable target user registry hive 'HKEY_USERS\\{trimmedSid}': {ex.Message}; refusing to fall back to HKEY_CURRENT_USER.",
+                ex);
+        }
     }
 
     internal static byte[] SerializeSnapshotUtf8(RegistryTreeSnapshot snapshot) =>

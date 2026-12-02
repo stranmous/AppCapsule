@@ -400,6 +400,109 @@ public sealed class WingetDscV3ExporterTests : IDisposable
         Assert.Single(fontStage.FileWrites);
     }
 
+    [Fact]
+    public async Task WindowsScheduledTasksHook_RejectsPathTraversalPayloads_WithWarningAndZeroFileWrites()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var hook = new WindowsScheduledTasksHook();
+        var profileDir = Path.Combine(_tempRoot, "tasks-traversal-user");
+        Directory.CreateDirectory(profileDir);
+
+        var targetSource = new DiskBackedFakeSource(profileDir, new Dictionary<string, CliExecutionResult>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["schtasks"] = new(0, string.Empty, string.Empty, false)
+        });
+
+        var manifest = new AdapterManifest
+        {
+            SchemaVersion = 1,
+            Id = "system-startup-tasks",
+            Name = "Startup Tasks",
+            Category = AdapterCategory.System,
+            SupportLevel = SupportLevel.Verified,
+            Items = [new AdapterItem { Id = "tasks", Type = PrimitiveType.CustomHook, HookId = "windows-scheduled-tasks" }]
+        };
+
+        var payloads = new[]
+        {
+            new Core.Primitives.CapturedPayload("tasks", "tasks://../../escape.xml", EntryKind.CliInventory, "<Task />"u8.ToArray(), Core.Diff.SemanticFormat.Xml),
+            new Core.Primitives.CapturedPayload("tasks", "tasks://sub/../../escape2.xml", EntryKind.CliInventory, "<Task />"u8.ToArray(), Core.Diff.SemanticFormat.Xml),
+            new Core.Primitives.CapturedPayload("tasks", "tasks://C:/Windows/System32/evil.xml", EntryKind.CliInventory, "<Task />"u8.ToArray(), Core.Diff.SemanticFormat.Xml),
+            new Core.Primitives.CapturedPayload("tasks", @"tasks://\\server\share\evil.xml", EntryKind.CliInventory, "<Task />"u8.ToArray(), Core.Diff.SemanticFormat.Xml),
+            new Core.Primitives.CapturedPayload("tasks", "tasks://MyTools/Safe.xml", EntryKind.CliInventory, "<Task />"u8.ToArray(), Core.Diff.SemanticFormat.Xml)
+        };
+
+        var stage = await hook.StageRestoreAsync(manifest, manifest.Items[0], payloads, targetSource, new Dictionary<string, string>(), ct);
+
+        Assert.Equal(4, stage.Warnings.Count);
+        var validWrite = Assert.Single(stage.FileWrites);
+        Assert.EndsWith(Path.Combine("AppCapsule", "tasks", "MyTools", "Safe.xml"), validWrite.TargetPath, StringComparison.OrdinalIgnoreCase);
+        Assert.Single(stage.RecommendedCommands);
+    }
+
+    [Fact]
+    public async Task DevPackagesInventoryHook_ProbesChocoVersion_AndSelectsV2ListOrV1LocalOnly()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var hook = new DevPackagesInventoryHook();
+        var manifest = new AdapterManifest
+        {
+            SchemaVersion = 1,
+            Id = "system-dev-packages",
+            Name = "Dev Packages",
+            Category = AdapterCategory.System,
+            SupportLevel = SupportLevel.InventoryOnly,
+            Items = [new AdapterItem { Id = "inventory", Type = PrimitiveType.CustomHook, HookId = "dev-packages-inventory" }]
+        };
+
+        // 1. Chocolatey v2.x uses `choco list` (no `--local-only`).
+        var v2Source = new RecordingCliSource((exe, args) =>
+        {
+            if (!exe.Equals("choco", StringComparison.OrdinalIgnoreCase))
+            {
+                return new CliExecutionResult(127, string.Empty, "missing", false);
+            }
+
+            return args switch
+            {
+                "--version" => new CliExecutionResult(0, "2.3.0\n", string.Empty, false),
+                "list" => new CliExecutionResult(0, "Chocolatey v2.3.0\ngit 2.47.0\n1 packages installed.\n", string.Empty, false),
+                _ => new CliExecutionResult(1, string.Empty, $"unexpected args: {args}", false)
+            };
+        });
+
+        var v2Result = await hook.CaptureAsync(manifest, manifest.Items[0], v2Source, new TokenizationContext(new Dictionary<KnownFolderToken, string>(), []), ct);
+        var v2Json = Encoding.UTF8.GetString(Assert.Single(v2Result.Payloads, p => p.LogicalPath == DevPackagesInventoryHook.DevToolsLogicalPath).ContentBytes);
+        Assert.Contains("git", v2Json, StringComparison.Ordinal);
+        Assert.Contains("2.47.0", v2Json, StringComparison.Ordinal);
+        Assert.Contains(("choco", "--version"), v2Source.Invocations);
+        Assert.Contains(("choco", "list"), v2Source.Invocations);
+        Assert.DoesNotContain(("choco", "list --local-only"), v2Source.Invocations);
+
+        // 2. Chocolatey v1.x uses `choco list --local-only`.
+        var v1Source = new RecordingCliSource((exe, args) =>
+        {
+            if (!exe.Equals("choco", StringComparison.OrdinalIgnoreCase))
+            {
+                return new CliExecutionResult(127, string.Empty, "missing", false);
+            }
+
+            return args switch
+            {
+                "--version" => new CliExecutionResult(0, "1.4.0\n", string.Empty, false),
+                "list --local-only" => new CliExecutionResult(0, "Chocolatey v1.4.0\n7zip 24.8.0\n1 packages installed.\n", string.Empty, false),
+                _ => new CliExecutionResult(1, string.Empty, $"unexpected args: {args}", false)
+            };
+        });
+
+        var v1Result = await hook.CaptureAsync(manifest, manifest.Items[0], v1Source, new TokenizationContext(new Dictionary<KnownFolderToken, string>(), []), ct);
+        var v1Json = Encoding.UTF8.GetString(Assert.Single(v1Result.Payloads, p => p.LogicalPath == DevPackagesInventoryHook.DevToolsLogicalPath).ContentBytes);
+        Assert.Contains("7zip", v1Json, StringComparison.Ordinal);
+        Assert.Contains(("choco", "--version"), v1Source.Invocations);
+        Assert.Contains(("choco", "list --local-only"), v1Source.Invocations);
+        Assert.DoesNotContain(("choco", "list"), v1Source.Invocations);
+    }
+
     private sealed class DiskBackedFakeSource(
         string userProfile,
         IReadOnlyDictionary<string, CliExecutionResult> responses) : ICaptureSource
@@ -476,6 +579,29 @@ public sealed class WingetDscV3ExporterTests : IDisposable
             Task.FromResult(responses.TryGetValue(executable, out var r)
                 ? r
                 : new CliExecutionResult(127, string.Empty, "missing", false));
+        public IReadOnlyList<InstalledChannelInfo> DetectChannels(AdapterManifest manifest) => [];
+    }
+
+    private sealed class RecordingCliSource(Func<string, string, CliExecutionResult> handler) : ICaptureSource
+    {
+        public List<(string Executable, string Args)> Invocations { get; } = [];
+
+        public SourceKind SourceKind => SourceKind.Live;
+        public MachineRecord GetMachineMetadata() => new() { MachineId = "m", Hostname = "h", WindowsVersion = "10.0", Username = "u" };
+        public IReadOnlyList<string> DiscoverUsers() => ["u"];
+        public string? ResolveKnownFolder(KnownFolderToken token, string? channel = null) => null;
+        public IReadOnlyList<KnownVolumeInfo> GetFixedVolumes() => [];
+        public bool FileExists(string path) => false;
+        public Stream OpenRead(string path) => throw new FileNotFoundException(path);
+        public IEnumerable<string> EnumerateFiles(string root, string includeGlob) => [];
+        public RegistryTreeSnapshot? ReadRegistrySubtree(RegistryRoot root, string subKeyPath, string? msixPackageFamily = null) => null;
+        public byte[] ReadSqliteDatabaseBytes(string dbPath) => throw new FileNotFoundException(dbPath);
+        public Task<CliExecutionResult> RunCliAsync(string executable, string args, CancellationToken ct)
+        {
+            Invocations.Add((executable, args));
+            return Task.FromResult(handler(executable, args));
+        }
+
         public IReadOnlyList<InstalledChannelInfo> DetectChannels(AdapterManifest manifest) => [];
     }
 }

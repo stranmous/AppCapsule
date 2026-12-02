@@ -18,6 +18,32 @@ public sealed partial class WindowsRestoreTarget : IRestoreTarget
 {
     public const string DefaultSqliteTableName = "ItemTable";
 
+    private readonly bool _isTargetDifferentUser;
+    private readonly string? _targetUserSid;
+
+    public WindowsRestoreTarget(string? targetUsername = null)
+    {
+        (_isTargetDifferentUser, _targetUserSid) = WindowsRegistryHelper.ResolveTargetUserContext(targetUsername);
+    }
+
+    internal WindowsRestoreTarget(string? targetUsername, string? targetUserSid)
+    {
+        var currentUser = Environment.UserName;
+        if (string.IsNullOrWhiteSpace(targetUsername) ||
+            string.Equals(targetUsername.Trim(), currentUser, StringComparison.OrdinalIgnoreCase))
+        {
+            _isTargetDifferentUser = false;
+            _targetUserSid = string.IsNullOrWhiteSpace(targetUserSid)
+                ? WindowsRegistryHelper.TryGetCurrentUserSid()
+                : targetUserSid.Trim();
+        }
+        else
+        {
+            _isTargetDifferentUser = true;
+            _targetUserSid = string.IsNullOrWhiteSpace(targetUserSid) ? null : targetUserSid.Trim();
+        }
+    }
+
     [GeneratedRegex("^[A-Za-z_][A-Za-z0-9_]*$", RegexOptions.CultureInvariant)]
     private static partial Regex ValidSqliteIdentifierRegex();
 
@@ -204,7 +230,14 @@ public sealed partial class WindowsRestoreTarget : IRestoreTarget
         CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
-        WindowsRegistryHelper.ApplySubtree(root, subKeyPath, tree, mode, skipScrubSentinel: true);
+        WindowsRegistryHelper.ApplySubtree(
+            root,
+            subKeyPath,
+            tree,
+            mode,
+            skipScrubSentinel: true,
+            isTargetDifferentUser: _isTargetDifferentUser,
+            targetUserSid: _targetUserSid);
         return Task.CompletedTask;
     }
 
@@ -215,7 +248,12 @@ public sealed partial class WindowsRestoreTarget : IRestoreTarget
         CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
-        WindowsRegistryHelper.RestoreFromSnapshot(root, subKeyPath, previousTree);
+        WindowsRegistryHelper.RestoreFromSnapshot(
+            root,
+            subKeyPath,
+            previousTree,
+            isTargetDifferentUser: _isTargetDifferentUser,
+            targetUserSid: _targetUserSid);
         return Task.CompletedTask;
     }
 

@@ -1376,6 +1376,103 @@ public sealed class PrimitivesTests : IDisposable
         Assert.DoesNotContain(SecretScanner.ScrubSentinel, globText, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public async Task JsonSubsetPrimitive_StageRestore_PreservesFileUriSlashesViaAutoDetect()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var source = new InMemoryCaptureSource();
+        source.AddTextFile(
+            @"C:\Source\AppData\Roaming\UriApp\config.json",
+            """
+            {
+              "uri": "file:///C:/Source/AppData/Roaming/UriApp/foo.txt",
+              "winPath": "C:\\Source\\AppData\\Roaming\\UriApp\\bar.txt"
+            }
+            """);
+
+        var manifest = CreateManifest("uri-app");
+        var item = new AdapterItem
+        {
+            Id = "cfg",
+            Type = PrimitiveType.JsonSubset,
+            Path = "%APPDATA%/UriApp/config.json",
+            IncludeKeys = ["uri", "winPath"],
+            RewritePaths = true,
+            RestoreMode = RestoreMode.Replace
+        };
+
+        var primitive = new JsonSubsetPrimitive();
+        var capture = await primitive.CaptureAsync(manifest, item, source, source.BuildTokenizationContext(), ct);
+        var capturedText = Encoding.UTF8.GetString(Assert.Single(capture.Payloads).ContentBytes);
+        Assert.Contains("file:///{{APPDATA}}/UriApp/foo.txt", capturedText, StringComparison.Ordinal);
+
+        var target = new InMemoryCaptureSource(
+            userProfile: @"C:\Target\Users\Bob",
+            appData: @"C:\Target\AppData\Roaming",
+            localAppData: @"C:\Target\AppData\Local");
+
+        var stage = await primitive.StageRestoreAsync(manifest, item, capture.Payloads, target, new Dictionary<string, string>(), ct);
+        var restored = Encoding.UTF8.GetString(Assert.Single(stage.FileWrites).ContentBytes);
+
+        Assert.Contains("\"uri\": \"file:///C:/Target/AppData/Roaming/UriApp/foo.txt\"", restored, StringComparison.Ordinal);
+        Assert.Contains("\"winPath\": \"C:\\\\Target\\\\AppData\\\\Roaming\\\\UriApp\\\\bar.txt\"", restored, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task PathRewritePrimitive_Enforces50MiBCap_SkipsBinaryNonUtf8Files_AndDoesNotSwallowClosingBrace()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var source = new InMemoryCaptureSource();
+
+        source.AddVirtualSizedFile(
+            @"C:\Source\AppData\Roaming\RewriteChecks\huge.txt",
+            "C:\\Source\\AppData\\Roaming\\RewriteChecks\\ref.txt\n"u8.ToArray(),
+            FileGlobPrimitive.MaxDefaultFileBytes + 1);
+        source.AddRawBytes(
+            @"C:\Source\AppData\Roaming\RewriteChecks\binary.png",
+            [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D]);
+        source.AddRawBytes(
+            @"C:\Source\AppData\Roaming\RewriteChecks\invalid.bin",
+            [0xFF, 0xFE, 0xFD, 0x80]);
+        source.AddTextFile(
+            @"C:\Source\AppData\Roaming\RewriteChecks\template.txt",
+            "{asset:C:\\Source\\AppData\\Roaming\\RewriteChecks\\asset.txt}");
+
+        var manifest = CreateManifest("rewrite-checks");
+        var item = new AdapterItem
+        {
+            Id = "files",
+            Type = PrimitiveType.PathRewrite,
+            Path = "%APPDATA%/RewriteChecks",
+            Include = ["**/*"],
+            RewritePaths = true,
+            AllowLargeAssets = false
+        };
+
+        var primitive = new PathRewritePrimitive();
+        var capture = await primitive.CaptureAsync(manifest, item, source, source.BuildTokenizationContext(), ct);
+
+        Assert.True(capture.IsPartial);
+        Assert.Contains(capture.Warnings, w => w.Contains("50 MiB", StringComparison.OrdinalIgnoreCase));
+        Assert.Contains(capture.Warnings, w => w.Contains("binary.png", StringComparison.OrdinalIgnoreCase));
+        Assert.Contains(capture.Warnings, w => w.Contains("invalid.bin", StringComparison.OrdinalIgnoreCase));
+
+        var templatePayload = Assert.Single(capture.Payloads);
+        Assert.EndsWith("/template.txt", templatePayload.LogicalPath, StringComparison.Ordinal);
+        Assert.Equal("{asset:{{APPDATA}}\\RewriteChecks\\asset.txt}", Encoding.UTF8.GetString(templatePayload.ContentBytes));
+
+        var target = new InMemoryCaptureSource(
+            userProfile: @"C:\Target\Users\Bob",
+            appData: @"C:\Target\AppData\Roaming",
+            localAppData: @"C:\Target\AppData\Local");
+        target.AddTextFile(@"C:\Target\AppData\Roaming\RewriteChecks\asset.txt", "ok");
+
+        var stage = await primitive.StageRestoreAsync(manifest, item, capture.Payloads, target, new Dictionary<string, string>(), ct);
+        Assert.Empty(stage.MissingReferencedPaths);
+        var write = Assert.Single(stage.FileWrites);
+        Assert.Equal(@"{asset:C:\Target\AppData\Roaming\RewriteChecks\asset.txt}", Encoding.UTF8.GetString(write.ContentBytes));
+    }
+
     private static AdapterManifest CreateManifest(string id) => new()
     {
         SchemaVersion = 1,

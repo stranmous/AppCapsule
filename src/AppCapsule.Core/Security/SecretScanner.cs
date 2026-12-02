@@ -66,7 +66,7 @@ public sealed partial class SecretScanner
     private static partial Regex PemPrivateKeyBlockRegex();
 
     [GeneratedRegex(
-        @"(?<![A-Za-z0-9+/_-])(?:AQAAANCMnd8BFdERjHoAwE/Cl\+[stuv=]|AQAAANCMnd8BFdERjHoAwE_Cl-[stuv=]|RFBBUEkBAAAA0Iyd3wEV0RGMegDAT8KX6[wxyz])[A-Za-z0-9+/=_-]*",
+        @"(?<![A-Za-z0-9+/_-])(?:AQAAANCMnd8BFdERjHoAwE/Cl\+[stuv=]|AQAAANCMnd8BFdERjHoAwE_Cl-[stuv=]|RFBBUEkBAAAA0Iyd3wEV0RGMegDAT8KX6[wxyz0-9+/_-])[A-Za-z0-9+/=_-]*",
         RegexOptions.CultureInvariant)]
     private static partial Regex DpapiBase64Regex();
 
@@ -104,15 +104,31 @@ public sealed partial class SecretScanner
             return new SecretScanResult(content, WasModified: false, ContainsRawPrivateKey: false, []);
         }
 
-        return format switch
+        var hasUtf8BomChar = content[0] == '\uFEFF';
+        var cleanContent = hasUtf8BomChar ? content[1..] : content;
+        if (string.IsNullOrWhiteSpace(cleanContent))
         {
-            SecretScanFormat.Json => ScanJson(content),
-            SecretScanFormat.Ini => ScanIni(content),
-            SecretScanFormat.Xml => ScanXml(content),
-            SecretScanFormat.Registry => ScanRegistry(content),
-            SecretScanFormat.PlainText => ScanPlainText(content, locationPrefix: string.Empty),
+            return new SecretScanResult(content, WasModified: false, ContainsRawPrivateKey: false, []);
+        }
+
+        var result = format switch
+        {
+            SecretScanFormat.Json => ScanJson(cleanContent),
+            SecretScanFormat.Ini => ScanIni(cleanContent),
+            SecretScanFormat.Xml => ScanXml(cleanContent),
+            SecretScanFormat.Registry => ScanRegistry(cleanContent),
+            SecretScanFormat.PlainText => ScanPlainText(cleanContent, locationPrefix: string.Empty),
             _ => throw new ArgumentOutOfRangeException(nameof(format), format, "Unsupported secret scan format.")
         };
+
+        if (!hasUtf8BomChar)
+        {
+            return result;
+        }
+
+        return result.WasModified
+            ? result with { ScrubbedText = "\uFEFF" + result.ScrubbedText }
+            : new SecretScanResult(content, WasModified: false, ContainsRawPrivateKey: false, []);
     }
 
     /// <summary>
@@ -1036,8 +1052,19 @@ public sealed partial class SecretScanner
 
         try
         {
+            var span = bytes;
+            if (span.Length >= 3 && span[0] == 0xEF && span[1] == 0xBB && span[2] == 0xBF)
+            {
+                span = span[3..];
+            }
+
             var utf8 = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
-            text = utf8.GetString(bytes);
+            text = utf8.GetString(span);
+            if (text.Length > 0 && text[0] == '\uFEFF')
+            {
+                text = text[1..];
+            }
+
             return true;
         }
         catch (DecoderFallbackException)

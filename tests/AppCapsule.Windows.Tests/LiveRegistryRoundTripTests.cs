@@ -440,6 +440,87 @@ public sealed class LiveRegistryRoundTripTests : IDisposable
             allowLooseMatch: false));
     }
 
+    [Fact]
+    public async Task WindowsRestoreTarget_AlternateTargetUser_FailsFastOnMissingOrUnloadedSid_AndUsesHkeyUsersWhenMapped()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        string currentSid;
+        using (var identity = WindowsIdentity.GetCurrent())
+        {
+            currentSid = identity.User?.Value ?? throw new InvalidOperationException("Current SID unavailable.");
+        }
+
+        var sentinelTree = new RegistryTreeSnapshot(
+            $@"HKEY_CURRENT_USER\{_testSubKeyPath}",
+            new Dictionary<string, IReadOnlyList<RegistryValueEntry>>(StringComparer.OrdinalIgnoreCase)
+            {
+                [""] = [new RegistryValueEntry("Sentinel", CoreRegistryValueKind.String, "CurrentUserIntact")]
+            });
+
+        var altWriteTree = new RegistryTreeSnapshot(
+            $@"HKEY_CURRENT_USER\{_testSubKeyPath}",
+            new Dictionary<string, IReadOnlyList<RegistryValueEntry>>(StringComparer.OrdinalIgnoreCase)
+            {
+                [""] = [new RegistryValueEntry("Sentinel", CoreRegistryValueKind.String, "WrittenViaHkeyUsers")]
+            });
+
+        using (var cuKey = Registry.CurrentUser.CreateSubKey(_testSubKeyPath, writable: true))
+        {
+            cuKey.SetValue("Sentinel", "CurrentUserIntact", Microsoft.Win32.RegistryValueKind.String);
+        }
+
+        // 1. Non-existent target user must NEVER touch Registry.CurrentUser on write or rollback.
+        var nonExistentUser = $"AppCapsule_NonExistent_User_{Guid.NewGuid():N}";
+        var missingUserTarget = new WindowsRestoreTarget(nonExistentUser);
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            missingUserTarget.ApplyRegistryTreeAsync(RegistryRoot.Hkcu, _testSubKeyPath, altWriteTree, RestoreMode.Replace, ct));
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            missingUserTarget.RestoreRegistryFromSnapshotAsync(RegistryRoot.Hkcu, _testSubKeyPath, sentinelTree, ct));
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            missingUserTarget.RestoreRegistryFromSnapshotAsync(RegistryRoot.Hkcu, _testSubKeyPath, previousTree: null, ct));
+
+        using (var verifyCu = Registry.CurrentUser.OpenSubKey(_testSubKeyPath, writable: false))
+        {
+            Assert.NotNull(verifyCu);
+            Assert.Equal("CurrentUserIntact", verifyCu.GetValue("Sentinel"));
+        }
+
+        // 2. Unloaded SID must also fail fast without touching Registry.CurrentUser.
+        var unloadedSidTarget = new WindowsRestoreTarget("alt-unloaded-user", "S-1-5-21-0-0-0-999999");
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            unloadedSidTarget.ApplyRegistryTreeAsync(RegistryRoot.Hkcu, _testSubKeyPath, altWriteTree, RestoreMode.Replace, ct));
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            unloadedSidTarget.RestoreRegistryFromSnapshotAsync(RegistryRoot.Hkcu, _testSubKeyPath, previousTree: null, ct));
+
+        using (var verifyCuAfterUnloaded = Registry.CurrentUser.OpenSubKey(_testSubKeyPath, writable: false))
+        {
+            Assert.NotNull(verifyCuAfterUnloaded);
+            Assert.Equal("CurrentUserIntact", verifyCuAfterUnloaded.GetValue("Sentinel"));
+        }
+
+        // 3. Mapped alternate SID routes writes and rollbacks directly through HKEY_USERS\<currentUserSid>.
+        var mappedTarget = new WindowsRestoreTarget("alt-mapped-user", currentSid);
+        await mappedTarget.ApplyRegistryTreeAsync(RegistryRoot.Hkcu, _testSubKeyPath, altWriteTree, RestoreMode.Replace, ct);
+
+        using (var usersRoot = RegistryKey.OpenBaseKey(RegistryHive.Users, RegistryView.Default))
+        using (var sidKey = usersRoot.OpenSubKey($@"{currentSid}\{_testSubKeyPath}", writable: false))
+        {
+            Assert.NotNull(sidKey);
+            Assert.Equal("WrittenViaHkeyUsers", sidKey.GetValue("Sentinel"));
+        }
+
+        await mappedTarget.RestoreRegistryFromSnapshotAsync(RegistryRoot.Hkcu, _testSubKeyPath, sentinelTree, ct);
+        using (var restoredCu = Registry.CurrentUser.OpenSubKey(_testSubKeyPath, writable: false))
+        {
+            Assert.NotNull(restoredCu);
+            Assert.Equal("CurrentUserIntact", restoredCu.GetValue("Sentinel"));
+        }
+
+        await mappedTarget.RestoreRegistryFromSnapshotAsync(RegistryRoot.Hkcu, _testSubKeyPath, previousTree: null, ct);
+        Assert.Null(Registry.CurrentUser.OpenSubKey(_testSubKeyPath, writable: false));
+    }
+
     private static class NativeRegistryHelper
     {
         [DllImport("advapi32.dll", ExactSpelling = true, CharSet = CharSet.Unicode)]

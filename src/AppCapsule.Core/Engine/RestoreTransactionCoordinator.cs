@@ -1,6 +1,7 @@
 using System.Security.Cryptography;
 using System.Text.Json;
 using AppCapsule.Core.Adapters;
+using AppCapsule.Core.Paths;
 using AppCapsule.Core.Primitives;
 using AppCapsule.Core.Sources;
 using AppCapsule.Core.Vault;
@@ -97,14 +98,17 @@ public sealed class RestoreTransactionCoordinator
         var txStagingDir = Path.Combine(_paths.StagingDir, txId);
         var warnings = new List<string>(plan.Warnings);
 
-        // Phase 2: Capture SnapshotKind.PreRestoreUndo before mutating disk or registry.
-        var undoState = await CapturePreRestoreUndoAsync(txId, plan, executableOps, ct).ConfigureAwait(false);
+        // Phase 2: Prepare SnapshotKind.PreRestoreUndo blobs and metadata before mutating disk or registry.
+        // Persisted to catalog.db only after Phase 3 staging and SHA-256 verification succeed.
+        var preparedUndo = await PreparePreRestoreUndoAsync(txId, plan, executableOps, ct).ConfigureAwait(false);
 
         // Phase 3: Stage detokenized/merged bytes into vault/staging/<txId>/ and verify SHA-256 checksums.
         List<TxOperationRecord> journalOps;
         try
         {
-            journalOps = await StageOperationsAsync(txStagingDir, executableOps, undoState, ct).ConfigureAwait(false);
+            journalOps = await StageOperationsAsync(txStagingDir, executableOps, preparedUndo.State, ct)
+                .ConfigureAwait(false);
+            await PersistPreRestoreUndoAsync(preparedUndo, ct).ConfigureAwait(false);
         }
         catch
         {
@@ -116,14 +120,22 @@ public sealed class RestoreTransactionCoordinator
         {
             TxId = txId,
             SourceSnapshotId = plan.SourceSnapshotId,
-            PreRestoreUndoSnapshotId = undoState.UndoSnapshotId,
+            PreRestoreUndoSnapshotId = preparedUndo.State.UndoSnapshotId,
             Status = TxStatus.Applying,
             StartedUtc = DateTimeOffset.UtcNow,
             Operations = journalOps.AsReadOnly()
         };
 
         // Phase 4: Persist Applying journal and execute user-scoped (4a) then elevated (4b) mutations.
-        await _journalStore.WriteAsync(journal, ct).ConfigureAwait(false);
+        try
+        {
+            await _journalStore.WriteAsync(journal, ct).ConfigureAwait(false);
+        }
+        catch
+        {
+            TryCleanupStagingDirectory(txStagingDir, warnings);
+            throw;
+        }
 
         var appliedFiles = 0;
         var appliedRegistries = 0;
@@ -205,7 +217,7 @@ public sealed class RestoreTransactionCoordinator
             Status = TxStatus.Committed,
             CompletedUtc = DateTimeOffset.UtcNow
         };
-        await _journalStore.WriteAsync(committedJournal, ct).ConfigureAwait(false);
+        await _journalStore.WriteAsync(committedJournal, CancellationToken.None).ConfigureAwait(false);
         TryCleanupStagingDirectory(txStagingDir, warnings);
 
         return new RestoreExecutionResult
@@ -213,7 +225,7 @@ public sealed class RestoreTransactionCoordinator
             Succeeded = true,
             Status = RestoreExecutionStatus.Committed,
             TxId = txId,
-            PreRestoreUndoSnapshotId = undoState.UndoSnapshotId,
+            PreRestoreUndoSnapshotId = preparedUndo.State.UndoSnapshotId,
             AppliedFileCount = appliedFiles,
             AppliedRegistryCount = appliedRegistries,
             AppliedSqliteCount = appliedSqlites,
@@ -290,6 +302,12 @@ public sealed class RestoreTransactionCoordinator
 
                 return await RollbackFromUndoSnapshotOnlyAsync(fallbackUndo.SnapshotId, ct).ConfigureAwait(false);
             }
+        }
+
+        var (requiresElevation, elevatedIds) = CollectElevatedAdapterIds(journal);
+        if (requiresElevation && !_restoreTarget.IsCurrentProcessElevated())
+        {
+            throw new ElevationRequiredException(elevatedIds);
         }
 
         var stagingDir = Path.Combine(_paths.StagingDir, journal.TxId);
@@ -406,16 +424,13 @@ public sealed class RestoreTransactionCoordinator
         };
     }
 
-    private async Task<PreRestoreUndoState> CapturePreRestoreUndoAsync(
+    private async Task<PreparedPreRestoreUndo> PreparePreRestoreUndoAsync(
         string txId,
         RestorePlan plan,
         IReadOnlyList<PlannedRestoreOperation> executableOps,
         CancellationToken ct)
     {
-        await _repository.InitializeAsync(ct).ConfigureAwait(false);
-
         var machine = _targetSource.GetMachineMetadata();
-        await _repository.UpsertMachineAsync(machine, ct).ConfigureAwait(false);
 
         var undoSnapshotId = $"undo-{txId}";
         var fileStates = new Dictionary<string, TargetPreState>(StringComparer.OrdinalIgnoreCase);
@@ -580,15 +595,27 @@ public sealed class RestoreTransactionCoordinator
             TotalStoredBytes = totalStoredBytes
         };
 
-        await _repository.SaveSnapshotAsync(
+        var state = new PreRestoreUndoState(undoSnapshotId, fileStates, registryStates, sqliteStates);
+        return new PreparedPreRestoreUndo(
+            machine,
             undoSnapshot,
             undoAdapters,
             undoEntries.AsReadOnly(),
-            volumes: [],
             blobsBySha.Values.ToList().AsReadOnly(),
-            ct).ConfigureAwait(false);
+            state);
+    }
 
-        return new PreRestoreUndoState(undoSnapshotId, fileStates, registryStates, sqliteStates);
+    private async Task PersistPreRestoreUndoAsync(PreparedPreRestoreUndo prepared, CancellationToken ct)
+    {
+        await _repository.InitializeAsync(ct).ConfigureAwait(false);
+        await _repository.UpsertMachineAsync(prepared.Machine, ct).ConfigureAwait(false);
+        await _repository.SaveSnapshotAsync(
+            prepared.UndoSnapshot,
+            prepared.UndoAdapters,
+            prepared.UndoEntries,
+            volumes: [],
+            prepared.Blobs,
+            ct).ConfigureAwait(false);
     }
 
     private async Task<List<TxOperationRecord>> StageOperationsAsync(
@@ -792,7 +819,7 @@ public sealed class RestoreTransactionCoordinator
 
         try
         {
-            await _journalStore.WriteAsync(updatedJournal, ct).ConfigureAwait(false);
+            await _journalStore.WriteAsync(updatedJournal, CancellationToken.None).ConfigureAwait(false);
         }
         catch (Exception journalEx)
         {
@@ -828,6 +855,12 @@ public sealed class RestoreTransactionCoordinator
                 Status = RestoreExecutionStatus.NothingToRollback,
                 Errors = [$"Pre-restore undo snapshot '{undoSnapshotId}' could not be loaded."]
             };
+        }
+
+        var (requiresElevation, elevatedIds) = CollectElevatedAdapterIds(bundle);
+        if (requiresElevation && !_restoreTarget.IsCurrentProcessElevated())
+        {
+            throw new ElevationRequiredException(elevatedIds);
         }
 
         var errors = new List<string>();
@@ -917,6 +950,100 @@ public sealed class RestoreTransactionCoordinator
         return ids.AsReadOnly();
     }
 
+    private (bool RequiresElevation, IReadOnlyList<string> AdapterIds) CollectElevatedAdapterIds(TxJournalRecord journal)
+    {
+        var anyElevated = false;
+        var ids = new List<string>();
+
+        foreach (var op in journal.Operations)
+        {
+            var isElevated =
+                op.RequiresElevation ||
+                op.RegistryRoot == RegistryRoot.Hklm ||
+                (op.Kind == PlannedOperationKind.RegistryApply &&
+                 RegistrySubtreePrimitive.TryParseRegistryTarget(op.LogicalPath, out var parsedRoot, out _) &&
+                 parsedRoot == RegistryRoot.Hklm) ||
+                IsElevatedTargetPath(op.TargetPath) ||
+                IsElevatedTargetPath(op.DatabasePath) ||
+                (op.Kind == PlannedOperationKind.FileWrite && IsElevatedTargetPath(op.LogicalPath));
+
+            if (isElevated)
+            {
+                anyElevated = true;
+                EngineSupport.AddUniqueStrings(ids, [op.AdapterId], StringComparer.OrdinalIgnoreCase);
+            }
+        }
+
+        return (anyElevated, ids.AsReadOnly());
+    }
+
+    private (bool RequiresElevation, IReadOnlyList<string> AdapterIds) CollectElevatedAdapterIds(SnapshotBundle bundle)
+    {
+        var anyElevated = false;
+        var ids = new List<string>();
+
+        foreach (var entry in bundle.Entries)
+        {
+            var isElevated =
+                (entry.EntryKind == EntryKind.Registry &&
+                 RegistrySubtreePrimitive.TryParseRegistryTarget(entry.LogicalPath, out var root, out _) &&
+                 root == RegistryRoot.Hklm) ||
+                (entry.EntryKind == EntryKind.File &&
+                 IsElevatedTargetPath(entry.LogicalPath));
+
+            if (isElevated)
+            {
+                anyElevated = true;
+                EngineSupport.AddUniqueStrings(ids, [entry.AdapterId], StringComparer.OrdinalIgnoreCase);
+            }
+        }
+
+        return (anyElevated, ids.AsReadOnly());
+    }
+
+    private bool IsElevatedTargetPath(string? targetPath)
+    {
+        if (string.IsNullOrWhiteSpace(targetPath))
+        {
+            return false;
+        }
+
+        var normalized = PrimitiveSupport.NormalizeWindowsPath(targetPath);
+        string?[] elevatedRoots =
+        [
+            _targetSource.ResolveKnownFolder(KnownFolderToken.ProgramFiles),
+            _targetSource.ResolveKnownFolder(KnownFolderToken.ProgramFilesX86),
+            PrimitiveSupport.ResolveWindowsDirectory(_targetSource),
+            Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),
+            Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86),
+            Environment.GetFolderPath(Environment.SpecialFolder.Windows)
+        ];
+
+        foreach (var root in elevatedRoots)
+        {
+            if (string.IsNullOrWhiteSpace(root))
+            {
+                continue;
+            }
+
+            var cleanRoot = PrimitiveSupport.NormalizeWindowsPath(root).TrimEnd('\\');
+            if (cleanRoot.Length == 0)
+            {
+                continue;
+            }
+
+            if (string.Equals(normalized, cleanRoot, StringComparison.OrdinalIgnoreCase) ||
+                (normalized.Length > cleanRoot.Length &&
+                 normalized.StartsWith(cleanRoot, StringComparison.OrdinalIgnoreCase) &&
+                 normalized[cleanRoot.Length] == '\\'))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     private static IReadOnlyList<PlannedRestoreOperation> ResolveExecutableOperations(RestorePlan plan)
     {
         var userScoped = new List<PlannedRestoreOperation>();
@@ -999,6 +1126,14 @@ public sealed class RestoreTransactionCoordinator
         Dictionary<string, TargetPreState> Files,
         Dictionary<(RegistryRoot Root, string SubKeyPath), TargetPreState> Registries,
         Dictionary<string, TargetPreState> Sqlites);
+
+    private sealed record PreparedPreRestoreUndo(
+        MachineRecord Machine,
+        SnapshotRecord UndoSnapshot,
+        IReadOnlyList<SnapshotAdapterRecord> UndoAdapters,
+        IReadOnlyList<SnapshotEntryRecord> UndoEntries,
+        IReadOnlyList<BlobRecord> Blobs,
+        PreRestoreUndoState State);
 
     private sealed class RegistryKeyTupleComparer : IEqualityComparer<(RegistryRoot Root, string SubKeyPath)>
     {

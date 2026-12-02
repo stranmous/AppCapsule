@@ -286,4 +286,59 @@ public sealed class SecretScannerTests
         Assert.Contains($"cipher={SecretScanner.ScrubSentinel}", plainResult.ScrubbedText, StringComparison.Ordinal);
         Assert.Contains($"dpapi={SecretScanner.ScrubSentinel}", plainResult.ScrubbedText, StringComparison.Ordinal);
     }
+
+    [Fact]
+    public void SecretScanner_ScrubsAllDpapiPrefixedBase64Nibbles_AndHandlesUtf8BomXmlAndReg()
+    {
+        var scanner = new SecretScanner();
+
+        // Test all 16 byte-25 low-2-bit symbols (wxyz0-9+/_-) in inline DPAPI-prefixed Base64 blobs.
+        var suffixes = new[] { 'w', 'x', 'y', 'z', '0', '1', '2', '3', '4', '5', '6', '7', '8', '9', '+', '/', '-', '_' };
+        foreach (var sym in suffixes)
+        {
+            var blob = $"RFBBUEkBAAAA0Iyd3wEV0RGMegDAT8KX6{sym}EAAAA=";
+            var plain = $"token_blob={blob}\ninline=see {blob} end\n";
+            var res = scanner.ScanAndScrubStructuredText(plain, SecretScanFormat.PlainText);
+            Assert.True(res.WasModified, $"Failed to scrub DPAPI-prefixed Base64 blob with char '{sym}'.");
+            Assert.DoesNotContain(blob, res.ScrubbedText, StringComparison.Ordinal);
+            Assert.Equal(2, res.Findings.Count);
+        }
+
+        // UTF-8 BOM-prefixed XML bytes must parse via ScanXml (preserving Theme & comments, scrubbing ApiKey).
+        const string rawXml = """
+            <?xml version="1.0" encoding="utf-8"?>
+            <Config>
+              <!-- keep comment -->
+              <Theme>Dark</Theme>
+              <ApiKey>bom-xml-secret</ApiKey>
+              <add key="password" value="bom-xml-pw" />
+            </Config>
+            """;
+        var bomXmlBytes = Encoding.UTF8.GetPreamble().Concat(Encoding.UTF8.GetBytes(rawXml)).ToArray();
+        var xmlByteResult = scanner.ScanBytes(bomXmlBytes, "{{APPDATA}}/BomApp/config.xml");
+
+        Assert.True(xmlByteResult.WasModified);
+        Assert.Equal(2, xmlByteResult.Findings.Count);
+        Assert.Contains(xmlByteResult.Findings, f => f.Location == "{{APPDATA}}/BomApp/config.xml:/Config/ApiKey");
+        Assert.Contains("<Theme>Dark</Theme>", xmlByteResult.ScrubbedText, StringComparison.Ordinal);
+        Assert.Contains("<!-- keep comment -->", xmlByteResult.ScrubbedText, StringComparison.Ordinal);
+        Assert.Contains($"<ApiKey>{SecretScanner.ScrubSentinel}</ApiKey>", xmlByteResult.ScrubbedText, StringComparison.Ordinal);
+        Assert.Contains($"value=\"{SecretScanner.ScrubSentinel}\"", xmlByteResult.ScrubbedText, StringComparison.Ordinal);
+        Assert.DoesNotContain("bom-xml-secret", xmlByteResult.ScrubbedText, StringComparison.Ordinal);
+        _ = System.Xml.Linq.XDocument.Parse(xmlByteResult.ScrubbedText);
+
+        // UTF-8 BOM-prefixed .reg bytes must parse cleanly and scrub RefreshToken.
+        const string rawReg = """
+            Windows Registry Editor Version 5.00
+
+            [HKEY_CURRENT_USER\Software\BomApp]
+            "DisplayName"="Bom App"
+            "RefreshToken"="bom-reg-secret"
+            """;
+        var bomRegBytes = Encoding.UTF8.GetPreamble().Concat(Encoding.UTF8.GetBytes(rawReg)).ToArray();
+        var regByteResult = scanner.ScanBytes(bomRegBytes, "{{APPDATA}}/BomApp/settings.reg");
+        Assert.True(regByteResult.WasModified);
+        Assert.Contains("\"DisplayName\"=\"Bom App\"", regByteResult.ScrubbedText, StringComparison.Ordinal);
+        Assert.Contains($"\"RefreshToken\"=\"{SecretScanner.ScrubSentinel}\"", regByteResult.ScrubbedText, StringComparison.Ordinal);
+    }
 }

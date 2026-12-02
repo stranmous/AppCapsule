@@ -768,6 +768,20 @@ public sealed class CliCommandTests : IDisposable
         }
     }
 
+    [Fact]
+    public async Task Undo_WithCorruptTxJournalJson_ExitsWithValidationFailedCode2()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var harness = CreateCliHarness("corrupt-tx-json");
+
+        var txDir = new VaultPaths(harness.VaultDir).TxDir;
+        Directory.CreateDirectory(txDir);
+        await File.WriteAllTextAsync(Path.Combine(txDir, "tx-corrupt.json"), "{ invalid json !!!", ct);
+
+        var undoRun = await harness.InvokeAsync(["undo", "--vault", harness.VaultDir], ct);
+        Assert.Equal(ExitCodes.ValidationFailed, undoRun.ExitCode);
+    }
+
     private CliTestHarness CreateCliHarness(string name)
     {
         var baseDir = Path.Combine(_tempRoot, name);
