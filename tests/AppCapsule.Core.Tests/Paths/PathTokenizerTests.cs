@@ -334,4 +334,55 @@ public sealed class PathTokenizerTests
         var detokenizedJsonArray = remapper.DetokenizeText(jsonArray, targetFolders, volumeRoots, PathRepresentation.AutoDetect);
         Assert.Contains("\"C:\\\\Users\\\\New\"", detokenizedJsonArray, StringComparison.Ordinal);
     }
+
+    [Fact]
+    public void TokenizeAndDetokenize_WindowsDirectoryToken_RoundTripsAllFourFormats()
+    {
+        var tokenizer = new PathTokenizer();
+        var remapper = new VolumeRemapper();
+        var sourceFolders = new Dictionary<KnownFolderToken, string>
+        {
+            [KnownFolderToken.UserProfile] = @"C:\Users\Old",
+            [KnownFolderToken.AppData] = @"C:\Users\Old\AppData\Roaming",
+            [KnownFolderToken.LocalAppData] = @"C:\Users\Old\AppData\Local",
+            [KnownFolderToken.ProgramData] = @"C:\ProgramData",
+            [KnownFolderToken.ProgramFiles] = @"C:\Program Files",
+            [KnownFolderToken.ProgramFilesX86] = @"C:\Program Files (x86)",
+            [KnownFolderToken.Windows] = @"C:\Windows"
+        };
+        var context = new TokenizationContext(sourceFolders, []);
+
+        Assert.Equal(
+            "{{WINDIR}}/System32/drivers/etc/hosts",
+            tokenizer.TokenizePath(@"C:\Windows\System32\drivers\etc\hosts", context));
+
+        const string input = """
+            win=C:\Windows\System32\drivers\etc\hosts
+            json={"hosts":"C:\\Windows\\System32\\drivers\\etc\\hosts"}
+            fwd=C:/Windows/System32/drivers/etc/hosts
+            uri=file:///C:/Windows/System32/drivers/etc/hosts
+            """;
+
+        var tokenized = tokenizer.TokenizeText(input, context);
+        Assert.Contains(@"win={{WINDIR}}\System32\drivers\etc\hosts", tokenized.TokenizedContent, StringComparison.Ordinal);
+        Assert.Contains("\"hosts\":\"{{WINDIR}}\\\\System32\\\\drivers\\\\etc\\\\hosts\"", tokenized.TokenizedContent, StringComparison.Ordinal);
+        Assert.Contains("fwd={{WINDIR}}/System32/drivers/etc/hosts", tokenized.TokenizedContent, StringComparison.Ordinal);
+        Assert.Contains("uri=file:///{{WINDIR}}/System32/drivers/etc/hosts", tokenized.TokenizedContent, StringComparison.Ordinal);
+
+        var targetFolders = new Dictionary<KnownFolderToken, string>(sourceFolders)
+        {
+            [KnownFolderToken.Windows] = @"D:\WinOS"
+        };
+
+        var detokenized = remapper.DetokenizeText(
+            tokenized.TokenizedContent,
+            targetFolders,
+            new Dictionary<string, string>(),
+            PathRepresentation.AutoDetect);
+
+        Assert.Contains(@"win=D:\WinOS\System32\drivers\etc\hosts", detokenized, StringComparison.Ordinal);
+        Assert.Contains("\"hosts\":\"D:\\\\WinOS\\\\System32\\\\drivers\\\\etc\\\\hosts\"", detokenized, StringComparison.Ordinal);
+        Assert.Contains("fwd=D:/WinOS/System32/drivers/etc/hosts", detokenized, StringComparison.Ordinal);
+        Assert.Contains("uri=file:///D:/WinOS/System32/drivers/etc/hosts", detokenized, StringComparison.Ordinal);
+    }
 }

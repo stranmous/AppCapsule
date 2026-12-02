@@ -540,6 +540,73 @@ public sealed class PrimitivesTests : IDisposable
     }
 
     [Fact]
+    public async Task RegistrySubtreePrimitive_IncludeValues_CapturesOnlyWhitelistedValues_DropsEmptySubkeys_AndSkipsWhenAbsent()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var source = new InMemoryCaptureSource();
+        source.AddRegistryTree(
+            RegistryRoot.Hklm,
+            @"SYSTEM\CurrentControlSet\Control\FileSystem",
+            new RegistryTreeSnapshot(
+                @"HKEY_LOCAL_MACHINE\SYSTEM\CurrentControlSet\Control\FileSystem",
+                new Dictionary<string, IReadOnlyList<RegistryValueEntry>>
+                {
+                    [""] =
+                    [
+                        new RegistryValueEntry("LongPathsEnabled", RegistryValueKind.DWord, "1"),
+                        new RegistryValueEntry("NtfsDisableLastAccessUpdate", RegistryValueKind.DWord, "1"),
+                        new RegistryValueEntry("FilterSupportedFeaturesMode", RegistryValueKind.DWord, "0")
+                    ],
+                    ["EmptyOrUnrelatedSubkey"] =
+                    [
+                        new RegistryValueEntry("OtherVal", RegistryValueKind.DWord, "2")
+                    ]
+                }));
+
+        var manifest = CreateManifest("system-explorer-tweaks");
+        var item = new AdapterItem
+        {
+            Id = "filesystem-long-paths",
+            Type = PrimitiveType.RegistrySubtree,
+            RestoreMode = RestoreMode.Merge,
+            RegistryKey = @"HKLM\SYSTEM\CurrentControlSet\Control\FileSystem",
+            IncludeValues = ["LongPathsEnabled"]
+        };
+
+        var primitive = new RegistrySubtreePrimitive();
+        var capture = await primitive.CaptureAsync(manifest, item, source, source.BuildTokenizationContext(), ct);
+        var payload = Assert.Single(capture.Payloads);
+
+        var json = Encoding.UTF8.GetString(payload.ContentBytes);
+        Assert.Contains("LongPathsEnabled", json, StringComparison.Ordinal);
+        Assert.DoesNotContain("NtfsDisableLastAccessUpdate", json, StringComparison.Ordinal);
+        Assert.DoesNotContain("EmptyOrUnrelatedSubkey", json, StringComparison.Ordinal);
+
+        // When none of the whitelisted includeValues exist on source, capture returns 0 payloads.
+        var emptySource = new InMemoryCaptureSource();
+        emptySource.AddRegistryTree(
+            RegistryRoot.Hklm,
+            @"SOFTWARE\Microsoft\Windows\CurrentVersion\AppModelUnlock",
+            new RegistryTreeSnapshot(
+                @"HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Windows\CurrentVersion\AppModelUnlock",
+                new Dictionary<string, IReadOnlyList<RegistryValueEntry>>
+                {
+                    [""] = [new RegistryValueEntry("UnrelatedFlag", RegistryValueKind.DWord, "0")]
+                }));
+        var devItem = new AdapterItem
+        {
+            Id = "developer-mode",
+            Type = PrimitiveType.RegistrySubtree,
+            RestoreMode = RestoreMode.Merge,
+            RegistryKey = @"HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\AppModelUnlock",
+            IncludeValues = ["AllowDevelopmentWithoutDevLicense", "AllowAllTrustedApps"]
+        };
+
+        var absentCapture = await primitive.CaptureAsync(manifest, devItem, emptySource, emptySource.BuildTokenizationContext(), ct);
+        Assert.Empty(absentCapture.Payloads);
+    }
+
+    [Fact]
     public async Task CliInventoryPrimitive_SkipsOffline_AndComparesTargetOnRestore()
     {
         var ct = TestContext.Current.CancellationToken;

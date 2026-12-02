@@ -56,14 +56,22 @@ items:
       - "workbench.iconTheme"
       - "workbench.colorTheme"
       - "workbench.productIconTheme"
+      - "workbench.activityBar."
+      - "workbench.activity.pinnedViewlets"
+      - "workbench.panel.alignment"
+      - "workbench.panel.pinnedPanels"
+      - "workbench.auxiliarybar.pinnedPanels"
+      - "workbench.explorer.views."
+      - "workbench.scm.views."
       - "terminal.integrated."
+      - "extensions.trustedPublishers"
+      - "colorThemeData"
     excludeKeyPrefixes:
       - "history."
       - "memento/"
-      - "workbench.activity."
-      - "workbench.panel."
-      - "workbench.auxiliarybar."
       - "workbench.welcome"
+      - "telemetry."
+      - "workbench.telemetry"
 
   - id: extensions
     type: custom-hook

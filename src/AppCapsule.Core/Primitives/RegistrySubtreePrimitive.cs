@@ -78,6 +78,11 @@ public sealed class RegistrySubtreePrimitive : IAdapterPrimitive
 
         var logicalPath = $"{FormatRootPrefix(root)}/{subKeyPath.Replace('\\', '/')}";
         var filtered = FilterSnapshot(snapshot, item);
+        if (item.IncludeValues.Count > 0 && filtered.Keys.Count == 0)
+        {
+            return Task.FromResult(new PrimitiveCaptureResult());
+        }
+
         var checklist = new List<string>();
         var (scrubbedSnapshot, containsSecrets) = ScrubSecretsInSnapshot(filtered, logicalPath, checklist);
 
@@ -232,7 +237,7 @@ public sealed class RegistrySubtreePrimitive : IAdapterPrimitive
 
     private static RegistryTreeSnapshot FilterSnapshot(RegistryTreeSnapshot snapshot, AdapterItem item)
     {
-        var options = new SemanticNormalizationOptions(item.ExcludeKeys, item.ExcludeSections, item.ExcludeValues);
+        var options = new SemanticNormalizationOptions(item.ExcludeKeys, item.ExcludeSections, item.ExcludeValues, item.IncludeValues);
         var normalizedModel = new SemanticNormalizer.RegistrySnapshotModel(
             snapshot.RootPath,
             snapshot.Keys.ToDictionary(

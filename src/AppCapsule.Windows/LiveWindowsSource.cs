@@ -473,8 +473,9 @@ public sealed class LiveWindowsSource : ICaptureSource
             ("{{PROGRAMFILESX86}}", ResolveKnownFolder(KnownFolderToken.ProgramFilesX86)),
             ("%PROGRAMFILES%", ResolveKnownFolder(KnownFolderToken.ProgramFiles)),
             ("{{PROGRAMFILES}}", ResolveKnownFolder(KnownFolderToken.ProgramFiles)),
-            ("%WINDIR%", Environment.GetFolderPath(Environment.SpecialFolder.Windows)),
-            ("%SYSTEMROOT%", Environment.GetFolderPath(Environment.SpecialFolder.Windows))
+            ("%WINDIR%", ResolveKnownFolder(KnownFolderToken.Windows) ?? Environment.GetFolderPath(Environment.SpecialFolder.Windows)),
+            ("{{WINDIR}}", ResolveKnownFolder(KnownFolderToken.Windows) ?? Environment.GetFolderPath(Environment.SpecialFolder.Windows)),
+            ("%SYSTEMROOT%", ResolveKnownFolder(KnownFolderToken.Windows) ?? Environment.GetFolderPath(Environment.SpecialFolder.Windows))
         };
 
         foreach (var (token, value) in pairs)
@@ -957,7 +958,8 @@ public sealed class LiveWindowsSource : ICaptureSource
         [KnownFolderToken.LocalAppData] = localAppData,
         [KnownFolderToken.ProgramData] = Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData),
         [KnownFolderToken.ProgramFiles] = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),
-        [KnownFolderToken.ProgramFilesX86] = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86)
+        [KnownFolderToken.ProgramFilesX86] = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86),
+        [KnownFolderToken.Windows] = Environment.GetFolderPath(Environment.SpecialFolder.Windows)
     };
 
     private static (string ProfilePath, string? Sid) ResolveTargetUserProfile(
@@ -1494,6 +1496,22 @@ internal static partial class WindowsRegistryHelper
             if (!string.IsNullOrWhiteSpace(resolved))
             {
                 map[token] = resolved;
+            }
+        }
+
+        if (!map.ContainsKey(KnownFolderToken.Windows))
+        {
+            var probe = source.ResolveKnownFolder(KnownFolderToken.ProgramData) ??
+                        source.ResolveKnownFolder(KnownFolderToken.ProgramFiles);
+            var root = !string.IsNullOrWhiteSpace(probe)
+                ? Path.GetPathRoot(probe.Trim().Replace('/', '\\'))
+                : null;
+            var fallbackWin = !string.IsNullOrWhiteSpace(root)
+                ? Path.Combine(root, "Windows")
+                : (source.SourceKind == SourceKind.Live ? Environment.GetFolderPath(Environment.SpecialFolder.Windows) : null);
+            if (!string.IsNullOrWhiteSpace(fallbackWin))
+            {
+                map[KnownFolderToken.Windows] = fallbackWin;
             }
         }
 

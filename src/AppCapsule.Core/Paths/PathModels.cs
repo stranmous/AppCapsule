@@ -12,7 +12,8 @@ public enum KnownFolderToken
     UserProfile,
     ProgramData,
     ProgramFiles,
-    ProgramFilesX86
+    ProgramFilesX86,
+    Windows
 }
 
 /// <summary>
@@ -67,6 +68,7 @@ internal static class PathTokenConventions
         KnownFolderToken.ProgramData => "{{PROGRAMDATA}}",
         KnownFolderToken.ProgramFiles => "{{PROGRAMFILES}}",
         KnownFolderToken.ProgramFilesX86 => "{{PROGRAMFILESX86}}",
+        KnownFolderToken.Windows => "{{WINDIR}}",
         _ => throw new ArgumentOutOfRangeException(nameof(token), token, "Unsupported known folder token.")
     };
 
@@ -91,6 +93,9 @@ internal static class PathTokenConventions
                 return true;
             case "PROGRAMFILESX86":
                 token = KnownFolderToken.ProgramFilesX86;
+                return true;
+            case "WINDIR":
+                token = KnownFolderToken.Windows;
                 return true;
             default:
                 token = default;

@@ -110,6 +110,7 @@ public sealed record AdapterItem
     public IReadOnlyList<string> ExcludeKeys { get; init; } = [];
     public IReadOnlyList<string> ExcludeSections { get; init; } = [];
     public IReadOnlyList<string> ExcludeValues { get; init; } = [];
+    public IReadOnlyList<string> IncludeValues { get; init; } = [];
     public IReadOnlyList<string> XPaths { get; init; } = [];
     public IReadOnlyList<string> IncludeKeyPrefixes { get; init; } = [];
     public IReadOnlyList<string> ExcludeKeyPrefixes { get; init; } = [];

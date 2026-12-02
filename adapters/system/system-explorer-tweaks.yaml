@@ -4,7 +4,7 @@ name: Windows Explorer & OS Tweaks
 version: "1.0.0"
 category: system
 supportLevel: verified
-requiresElevation: true
+requiresElevation: false
 
 items:
   - id: explorer-advanced
@@ -32,11 +32,16 @@ items:
     type: registry-subtree
     restoreMode: merge
     registryKey: "HKLM\\SYSTEM\\CurrentControlSet\\Control\\FileSystem"
+    includeValues:
+      - LongPathsEnabled
 
   - id: developer-mode
     type: registry-subtree
     restoreMode: merge
     registryKey: "HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\AppModelUnlock"
+    includeValues:
+      - AllowDevelopmentWithoutDevLicense
+      - AllowAllTrustedApps
 
 postRestoreNotes:
   - "Restart explorer.exe or sign out and back in to apply Explorer and classic context menu tweaks; reboot if LongPathsEnabled changed."

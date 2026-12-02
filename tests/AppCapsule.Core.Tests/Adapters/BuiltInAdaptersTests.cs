@@ -174,14 +174,35 @@ public sealed class BuiltInAdaptersTests
 
         // system-explorer-tweaks covers Explorer Advanced + LongPathsEnabled + classic Win11 context menu / Dev Mode
         var explorer = manifests["system-explorer-tweaks"];
+        Assert.False(explorer.RequiresElevation);
+        var fileSystemItem = Assert.Single(
+            explorer.Items,
+            item => item.Type == PrimitiveType.RegistrySubtree &&
+                    (item.RegistryKey ?? string.Empty).EndsWith(@"Control\FileSystem", StringComparison.OrdinalIgnoreCase));
+        Assert.Contains("LongPathsEnabled", fileSystemItem.IncludeValues, StringComparer.OrdinalIgnoreCase);
+
+        var devModeItem = Assert.Single(
+            explorer.Items,
+            item => item.Type == PrimitiveType.RegistrySubtree &&
+                    (item.RegistryKey ?? string.Empty).EndsWith(@"AppModelUnlock", StringComparison.OrdinalIgnoreCase));
+        Assert.Contains("AllowDevelopmentWithoutDevLicense", devModeItem.IncludeValues, StringComparer.OrdinalIgnoreCase);
+        Assert.Contains("AllowAllTrustedApps", devModeItem.IncludeValues, StringComparer.OrdinalIgnoreCase);
+
         Assert.Contains(
             explorer.Items,
             item => item.Type == PrimitiveType.RegistrySubtree &&
                     (item.RegistryKey ?? string.Empty).EndsWith(@"Explorer\Advanced", StringComparison.OrdinalIgnoreCase));
-        Assert.Contains(
-            explorer.Items,
-            item => item.Type == PrimitiveType.RegistrySubtree &&
-                    (item.RegistryKey ?? string.Empty).EndsWith(@"Control\FileSystem", StringComparison.OrdinalIgnoreCase));
+
+        // vscode state.vscdb captures portable workbench/panel/activity keys without self-excluding them
+        var vscode = manifests["vscode"];
+        var stateDbItem = Assert.Single(
+            vscode.Items,
+            item => item.Type == PrimitiveType.SqliteKv &&
+                    (item.Path ?? string.Empty).EndsWith("state.vscdb", StringComparison.OrdinalIgnoreCase));
+        Assert.Contains("workbench.activity.pinnedViewlets", stateDbItem.IncludeKeyPrefixes, StringComparer.Ordinal);
+        Assert.Contains("colorThemeData", stateDbItem.IncludeKeyPrefixes, StringComparer.Ordinal);
+        Assert.DoesNotContain("workbench.activity.", stateDbItem.ExcludeKeyPrefixes, StringComparer.Ordinal);
+        Assert.DoesNotContain("workbench.panel.", stateDbItem.ExcludeKeyPrefixes, StringComparer.Ordinal);
     }
 
     private static string FindAdaptersRoot()

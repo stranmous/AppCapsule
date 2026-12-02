@@ -202,7 +202,7 @@ internal static class DiffCommand
             }
 
             var options = itemDef is not null
-                ? new SemanticNormalizationOptions(itemDef.ExcludeKeys, itemDef.ExcludeSections, itemDef.ExcludeValues)
+                ? new SemanticNormalizationOptions(itemDef.ExcludeKeys, itemDef.ExcludeSections, itemDef.ExcludeValues, itemDef.IncludeValues)
                 : SemanticNormalizationOptions.Empty;
 
             try

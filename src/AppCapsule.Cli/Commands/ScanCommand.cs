@@ -200,8 +200,9 @@ internal static class ScanCommand
             ("{{PROGRAMFILESX86}}", source.ResolveKnownFolder(KnownFolderToken.ProgramFilesX86)),
             ("%PROGRAMFILES%", source.ResolveKnownFolder(KnownFolderToken.ProgramFiles)),
             ("{{PROGRAMFILES}}", source.ResolveKnownFolder(KnownFolderToken.ProgramFiles)),
-            ("%WINDIR%", Environment.GetFolderPath(Environment.SpecialFolder.Windows)),
-            ("%SYSTEMROOT%", Environment.GetFolderPath(Environment.SpecialFolder.Windows))
+            ("%WINDIR%", source.ResolveKnownFolder(KnownFolderToken.Windows) ?? Environment.GetFolderPath(Environment.SpecialFolder.Windows)),
+            ("{{WINDIR}}", source.ResolveKnownFolder(KnownFolderToken.Windows) ?? Environment.GetFolderPath(Environment.SpecialFolder.Windows)),
+            ("%SYSTEMROOT%", source.ResolveKnownFolder(KnownFolderToken.Windows) ?? Environment.GetFolderPath(Environment.SpecialFolder.Windows))
         };
 
         foreach (var (token, value) in tokens)

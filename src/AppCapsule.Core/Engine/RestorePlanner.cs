@@ -193,20 +193,44 @@ public sealed partial class RestorePlanner
                 ? "system"
                 : (resolution.ChannelName ?? "system");
 
-            var staticRequiresElevation = manifest.RequiresElevation ||
-                ManifestOrEntriesTargetHklm(manifest, adapterEntries);
-
-            if (staticRequiresElevation)
+            var itemsById = new Dictionary<string, AdapterItem>(StringComparer.OrdinalIgnoreCase);
+            foreach (var manifestItem in manifest.Items)
             {
-                EngineSupport.AddUniqueStrings(elevatedAdapterIds, [manifest.Id], StringComparer.OrdinalIgnoreCase);
+                itemsById.TryAdd(manifestItem.Id, manifestItem);
+            }
+            var elevatedEntries = adapterEntries
+                .Where(e => EntryTargetsElevation(e, itemsById))
+                .ToList();
+            var nonElevatedEntries = adapterEntries
+                .Where(e => !EntryTargetsElevation(e, itemsById))
+                .ToList();
 
-                if (request.SkipElevated)
+            var adapterAlwaysElevated = manifest.RequiresElevation;
+            var entriesToStage = adapterEntries;
+            var extraAdapterWarnings = new List<string>();
+
+            if (request.SkipElevated)
+            {
+                if (adapterAlwaysElevated || (elevatedEntries.Count > 0 && nonElevatedEntries.Count == 0))
                 {
                     var skipElevatedMsg = $"Skipped elevated adapter '{manifest.Id}' because --skip-elevated is enabled.";
+                    EngineSupport.AddUniqueStrings(elevatedAdapterIds, [manifest.Id], StringComparer.OrdinalIgnoreCase);
                     EngineSupport.AddUniqueStrings(warnings, [skipElevatedMsg], StringComparer.Ordinal);
                     plannedAdapters.Add(CreateSkippedElevatedAdapter(manifest, snapAdapter, targetChannel, resolution, skipElevatedMsg));
                     continue;
                 }
+
+                if (elevatedEntries.Count > 0)
+                {
+                    entriesToStage = nonElevatedEntries;
+                    var partialSkipMsg = $"Adapter '{manifest.Id}' skipped {elevatedEntries.Count} elevated entry/entries because --skip-elevated is enabled.";
+                    EngineSupport.AddUniqueStrings(warnings, [partialSkipMsg], StringComparer.Ordinal);
+                    extraAdapterWarnings.Add(partialSkipMsg);
+                }
+            }
+            else if (adapterAlwaysElevated || elevatedEntries.Count > 0)
+            {
+                EngineSupport.AddUniqueStrings(elevatedAdapterIds, [manifest.Id], StringComparer.OrdinalIgnoreCase);
             }
 
             var adapterIssues = EvaluateCompatibilityRules(manifest, resolution, request.TargetSource);
@@ -242,25 +266,46 @@ public sealed partial class RestorePlanner
 
             var staged = await StageAdapterAsync(
                 manifest,
-                adapterEntries,
+                entriesToStage,
                 request.TargetSource,
                 effectiveVolumeRoots,
                 ct).ConfigureAwait(false);
 
-            var adapterRequiresElevation = staticRequiresElevation ||
-                staged.RegistryOperations.Any(static op => op.Root == RegistryRoot.Hklm);
+            var anyStagedElevated = adapterAlwaysElevated ||
+                staged.Operations.Any(op => IsStagedOperationElevated(op, manifest.RequiresElevation, request.TargetSource));
 
-            if (adapterRequiresElevation)
+            if (anyStagedElevated && request.SkipElevated)
             {
-                EngineSupport.AddUniqueStrings(elevatedAdapterIds, [manifest.Id], StringComparer.OrdinalIgnoreCase);
+                var remainingOps = staged.Operations
+                    .Where(op => !IsStagedOperationElevated(op, manifest.RequiresElevation, request.TargetSource))
+                    .ToList();
+                var skippedDynamicCount = staged.Operations.Count - remainingOps.Count;
 
-                if (request.SkipElevated)
+                if (remainingOps.Count == 0 && staged.Operations.Count > 0)
                 {
                     var skipElevatedMsg = $"Skipped elevated adapter '{manifest.Id}' because --skip-elevated is enabled.";
+                    EngineSupport.AddUniqueStrings(elevatedAdapterIds, [manifest.Id], StringComparer.OrdinalIgnoreCase);
                     EngineSupport.AddUniqueStrings(warnings, [skipElevatedMsg], StringComparer.Ordinal);
                     plannedAdapters.Add(CreateSkippedElevatedAdapter(manifest, snapAdapter, targetChannel, resolution, skipElevatedMsg));
                     continue;
                 }
+
+                if (skippedDynamicCount > 0)
+                {
+                    RebuildFilteredStagedLists(staged, remainingOps);
+                    var dynamicSkipMsg = $"Adapter '{manifest.Id}' skipped {skippedDynamicCount} elevated operation(s) because --skip-elevated is enabled.";
+                    EngineSupport.AddUniqueStrings(warnings, [dynamicSkipMsg], StringComparer.Ordinal);
+                    extraAdapterWarnings.Add(dynamicSkipMsg);
+                }
+            }
+            else if (anyStagedElevated)
+            {
+                EngineSupport.AddUniqueStrings(elevatedAdapterIds, [manifest.Id], StringComparer.OrdinalIgnoreCase);
+            }
+
+            if (extraAdapterWarnings.Count > 0)
+            {
+                EngineSupport.AddUniqueStrings(staged.Warnings, extraAdapterWarnings, StringComparer.Ordinal);
             }
 
             compatibilityIssues.AddRange(adapterIssues);
@@ -280,7 +325,10 @@ public sealed partial class RestorePlanner
             EngineSupport.AddUniqueStrings(validationErrors, staged.ValidationErrors, StringComparer.Ordinal);
 
             var adapterOps = staged.Operations
-                .Select(op => op with { RequiresElevation = adapterRequiresElevation })
+                .Select(op => op with
+                {
+                    RequiresElevation = IsStagedOperationElevated(op, manifest.RequiresElevation, request.TargetSource)
+                })
                 .ToList()
                 .AsReadOnly();
 
@@ -298,6 +346,10 @@ public sealed partial class RestorePlanner
             EngineSupport.AddUniqueStrings(recommendedCommands, staged.RecommendedCommands, StringComparer.Ordinal);
             EngineSupport.AddUniqueStrings(warnings, staged.Warnings, StringComparer.Ordinal);
             EngineSupport.AddUniqueStrings(checklist, adapterChecklist, StringComparer.Ordinal);
+
+            var adapterRequiresElevation =
+                adapterOps.Any(static op => op.RequiresElevation) ||
+                (!request.SkipElevated && (adapterAlwaysElevated || elevatedEntries.Count > 0));
 
             plannedAdapters.Add(new PlannedAdapterRestore
             {
@@ -709,35 +761,153 @@ public sealed partial class RestorePlanner
         return paths.AsReadOnly();
     }
 
-    private static bool ManifestOrEntriesTargetHklm(
-        AdapterManifest manifest,
-        IReadOnlyList<SnapshotEntryRecord> entries)
+    private static bool EntryTargetsElevation(
+        SnapshotEntryRecord entry,
+        IReadOnlyDictionary<string, AdapterItem> itemsById)
     {
-        foreach (var item in manifest.Items)
+        if (entry.EntryKind == EntryKind.Registry &&
+            EngineSupport.TargetsHklmRegistryRoot(entry.LogicalPath))
         {
-            if (item.Type == PrimitiveType.RegistrySubtree)
+            return true;
+        }
+
+        if (itemsById.TryGetValue(entry.ItemId, out var item))
+        {
+            if (EngineSupport.ItemTargetsHklmRegistry(item))
             {
-                var rawKey = item.RegistryKey ?? item.Path;
-                if (!string.IsNullOrWhiteSpace(rawKey) &&
-                    RegistrySubtreePrimitive.TryParseRegistryTarget(rawKey, out var root, out _) &&
-                    root == RegistryRoot.Hklm)
-                {
-                    return true;
-                }
+                return true;
+            }
+
+            if (IsElevatedTemplateOrPath(item.Path))
+            {
+                return true;
             }
         }
 
-        foreach (var entry in entries)
+        return entry.EntryKind == EntryKind.File && IsElevatedTemplateOrPath(entry.LogicalPath);
+    }
+
+    private static bool IsStagedOperationElevated(
+        PlannedRestoreOperation op,
+        bool manifestRequiresElevation,
+        ICaptureSource targetSource)
+    {
+        if (manifestRequiresElevation || op.RegistryOperation?.Root == RegistryRoot.Hklm)
         {
-            if (entry.EntryKind == EntryKind.Registry &&
-                RegistrySubtreePrimitive.TryParseRegistryTarget(entry.LogicalPath, out var root, out _) &&
-                root == RegistryRoot.Hklm)
+            return true;
+        }
+
+        if (op.Kind == PlannedOperationKind.FileWrite)
+        {
+            return IsElevatedFileTarget(op.FileWrite?.TargetPath, op.LogicalPath, targetSource);
+        }
+
+        return false;
+    }
+
+    private static bool IsElevatedFileTarget(string? targetPath, string? logicalPath, ICaptureSource targetSource)
+    {
+        if (IsElevatedTemplateOrPath(logicalPath) || IsElevatedTemplateOrPath(targetPath))
+        {
+            return true;
+        }
+
+        if (string.IsNullOrWhiteSpace(targetPath))
+        {
+            return false;
+        }
+
+        var normalized = PrimitiveSupport.NormalizeWindowsPath(targetPath);
+        string?[] elevatedRoots =
+        [
+            targetSource.ResolveKnownFolder(KnownFolderToken.ProgramFiles),
+            targetSource.ResolveKnownFolder(KnownFolderToken.ProgramFilesX86),
+            PrimitiveSupport.ResolveWindowsDirectory(targetSource)
+        ];
+
+        foreach (var root in elevatedRoots)
+        {
+            if (string.IsNullOrWhiteSpace(root))
+            {
+                continue;
+            }
+
+            var cleanRoot = PrimitiveSupport.NormalizeWindowsPath(root).TrimEnd('\\');
+            if (cleanRoot.Length > 0 &&
+                (normalized.Equals(cleanRoot, StringComparison.OrdinalIgnoreCase) ||
+                 (normalized.Length > cleanRoot.Length &&
+                  normalized.StartsWith(cleanRoot, StringComparison.OrdinalIgnoreCase) &&
+                  normalized[cleanRoot.Length] == '\\')))
             {
                 return true;
             }
         }
 
         return false;
+    }
+
+    private static bool IsElevatedTemplateOrPath(string? rawPath)
+    {
+        if (string.IsNullOrWhiteSpace(rawPath))
+        {
+            return false;
+        }
+
+        var normalized = rawPath.Trim().Replace('\\', '/');
+        ReadOnlySpan<string> prefixes =
+        [
+            "{{WINDIR}}",
+            "%WINDIR%",
+            "%SYSTEMROOT%",
+            "{{PROGRAMFILES}}",
+            "%PROGRAMFILES%",
+            "{{PROGRAMFILESX86}}",
+            "%PROGRAMFILES(X86)%",
+            "%PROGRAMFILESX86%"
+        ];
+
+        foreach (var prefix in prefixes)
+        {
+            if (normalized.Equals(prefix, StringComparison.OrdinalIgnoreCase) ||
+                (normalized.Length > prefix.Length &&
+                 normalized.StartsWith(prefix, StringComparison.OrdinalIgnoreCase) &&
+                 normalized[prefix.Length] == '/'))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static void RebuildFilteredStagedLists(
+        AdapterStageAggregate staged,
+        IReadOnlyList<PlannedRestoreOperation> remainingOps)
+    {
+        staged.Operations.Clear();
+        staged.Operations.AddRange(remainingOps);
+
+        staged.FileWrites.Clear();
+        staged.RegistryOperations.Clear();
+        staged.SqliteUpserts.Clear();
+
+        foreach (var op in remainingOps)
+        {
+            if (op.FileWrite is not null)
+            {
+                staged.FileWrites.Add(op.FileWrite);
+            }
+
+            if (op.RegistryOperation is not null)
+            {
+                staged.RegistryOperations.Add(op.RegistryOperation);
+            }
+
+            if (op.SqliteUpsert is not null)
+            {
+                staged.SqliteUpserts.Add(op.SqliteUpsert);
+            }
+        }
     }
 
     private static PlannedAdapterRestore CreateSkippedElevatedAdapter(

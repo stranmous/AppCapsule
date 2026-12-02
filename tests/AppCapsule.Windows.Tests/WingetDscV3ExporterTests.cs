@@ -396,8 +396,27 @@ public sealed class WingetDscV3ExporterTests : IDisposable
         var fontFilePayload = Assert.Single(fontCapture.Payloads, p => p.EntryKind == EntryKind.File);
         Assert.Equal("{{LOCALAPPDATA}}/Microsoft/Windows/Fonts/Demo.ttf", fontFilePayload.LogicalPath);
 
-        var fontStage = await fontHook.StageRestoreAsync(fontManifest, fontManifest.Items[0], fontCapture.Payloads, fontSource, new Dictionary<string, string>(), ct);
-        Assert.Single(fontStage.FileWrites);
+        // Same target with identical bytes must NOT restage font FileWrites (avoids PID 4 System.exe file locks).
+        var identicalTargetStage = await fontHook.StageRestoreAsync(fontManifest, fontManifest.Items[0], fontCapture.Payloads, fontSource, new Dictionary<string, string>(), ct);
+        Assert.Empty(identicalTargetStage.FileWrites);
+        Assert.Empty(identicalTargetStage.Checklist);
+
+        // Fresh empty target (missing Demo.ttf) must stage the font write and checklist.
+        var freshFontProfile = Path.Combine(_tempRoot, "font-fresh-user");
+        Directory.CreateDirectory(freshFontProfile);
+        var freshFontTarget = new DiskBackedFakeSource(freshFontProfile, new Dictionary<string, CliExecutionResult>());
+        var freshFontStage = await fontHook.StageRestoreAsync(fontManifest, fontManifest.Items[0], fontCapture.Payloads, freshFontTarget, new Dictionary<string, string>(), ct);
+        Assert.Single(freshFontStage.FileWrites);
+        Assert.Single(freshFontStage.Checklist);
+
+        // Modified target font with different bytes must also stage the update.
+        var modifiedFontProfile = Path.Combine(_tempRoot, "font-modified-user");
+        var modifiedFontsDir = Path.Combine(modifiedFontProfile, "AppData", "Local", "Microsoft", "Windows", "Fonts");
+        Directory.CreateDirectory(modifiedFontsDir);
+        await File.WriteAllBytesAsync(Path.Combine(modifiedFontsDir, "Demo.ttf"), [0xFF, 0xFE, 0xFD, 0xFC], ct);
+        var modifiedFontTarget = new DiskBackedFakeSource(modifiedFontProfile, new Dictionary<string, CliExecutionResult>());
+        var modifiedFontStage = await fontHook.StageRestoreAsync(fontManifest, fontManifest.Items[0], fontCapture.Payloads, modifiedFontTarget, new Dictionary<string, string>(), ct);
+        Assert.Single(modifiedFontStage.FileWrites);
     }
 
     [Fact]
@@ -438,6 +457,97 @@ public sealed class WingetDscV3ExporterTests : IDisposable
         var validWrite = Assert.Single(stage.FileWrites);
         Assert.EndsWith(Path.Combine("AppCapsule", "tasks", "MyTools", "Safe.xml"), validWrite.TargetPath, StringComparison.OrdinalIgnoreCase);
         Assert.Single(stage.RecommendedCommands);
+    }
+
+    [Fact]
+    public async Task DevPackagesInventoryHook_StageRestore_DiffsLiveTargetPackages_AndFallsBackOnWingetTimeout()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var hook = new DevPackagesInventoryHook(TimeSpan.FromMilliseconds(40));
+
+        var source = new FakeCliSource(new Dictionary<string, CliExecutionResult>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["winget"] = new(0, "Git.Git\nMicrosoft.WindowsTerminal\n", string.Empty, false),
+            ["dotnet"] = new(0, "Package Id      Version      Commands\n----------------------------------------\ndotnet-ef       10.0.0       dotnet-ef\n", string.Empty, false),
+            ["scoop"] = new(127, string.Empty, "not found", false),
+            ["choco"] = new(127, string.Empty, "not found", false),
+            ["npm"] = new(0, "{\"dependencies\":{\"typescript\":{\"version\":\"5.8.0\"},\"eslint\":{\"version\":\"9.0.0\"}}}", string.Empty, false),
+            ["pipx"] = new(127, string.Empty, "not found", false),
+            ["cargo"] = new(127, string.Empty, "not found", false)
+        });
+
+        var manifest = new AdapterManifest
+        {
+            SchemaVersion = 1,
+            Id = "system-dev-packages",
+            Name = "Developer Packages",
+            Category = AdapterCategory.System,
+            SupportLevel = SupportLevel.InventoryOnly,
+            Items = [new AdapterItem { Id = "inventory", Type = Core.Adapters.PrimitiveType.CustomHook, HookId = "dev-packages-inventory" }]
+        };
+
+        var capture = await hook.CaptureAsync(
+            manifest,
+            manifest.Items[0],
+            source,
+            new TokenizationContext(new Dictionary<KnownFolderToken, string>(), []),
+            ct);
+
+        // 1. Same installed packages on live target -> 0 recommended commands and 0 warnings.
+        var identicalStage = await hook.StageRestoreAsync(
+            manifest,
+            manifest.Items[0],
+            capture.Payloads,
+            source,
+            new Dictionary<string, string>(),
+            ct);
+        Assert.Empty(identicalStage.RecommendedCommands);
+        Assert.Empty(identicalStage.Warnings);
+
+        // 2. Partial target (Git.Git & dotnet-ef & typescript installed; Microsoft.WindowsTerminal & eslint missing)
+        var partialTarget = new FakeCliSource(new Dictionary<string, CliExecutionResult>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["winget"] = new(0, "Git.Git\n", string.Empty, false),
+            ["dotnet"] = new(0, "Package Id      Version      Commands\n----------------------------------------\ndotnet-ef       10.0.0       dotnet-ef\n", string.Empty, false),
+            ["npm"] = new(0, "{\"dependencies\":{\"typescript\":{\"version\":\"5.8.0\"}}}", string.Empty, false),
+            ["scoop"] = new(127, string.Empty, "not found", false),
+            ["choco"] = new(127, string.Empty, "not found", false),
+            ["pipx"] = new(127, string.Empty, "not found", false),
+            ["cargo"] = new(127, string.Empty, "not found", false)
+        });
+
+        var partialStage = await hook.StageRestoreAsync(
+            manifest,
+            manifest.Items[0],
+            capture.Payloads,
+            partialTarget,
+            new Dictionary<string, string>(),
+            ct);
+
+        Assert.Equal(2, partialStage.RecommendedCommands.Count);
+        Assert.Contains(partialStage.RecommendedCommands, c => c.Contains("--id Microsoft.WindowsTerminal", StringComparison.Ordinal));
+        Assert.Contains("npm install -g eslint", partialStage.RecommendedCommands);
+        Assert.DoesNotContain(partialStage.RecommendedCommands, c => c.Contains("Git.Git", StringComparison.Ordinal));
+        Assert.DoesNotContain(partialStage.RecommendedCommands, c => c.Contains("dotnet-ef", StringComparison.Ordinal));
+        Assert.DoesNotContain("winget configure winget/config.winget", partialStage.RecommendedCommands);
+
+        // 3. Winget timeout on target -> falls back to `winget configure winget/config.winget` + timeout warning.
+        var timeoutTarget = new DelayedWingetFakeSource(new Dictionary<string, CliExecutionResult>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["dotnet"] = new(0, "Package Id      Version      Commands\n----------------------------------------\ndotnet-ef       10.0.0       dotnet-ef\n", string.Empty, false),
+            ["npm"] = new(0, "{\"dependencies\":{\"typescript\":{\"version\":\"5.8.0\"},\"eslint\":{\"version\":\"9.0.0\"}}}", string.Empty, false)
+        });
+
+        var timeoutStage = await hook.StageRestoreAsync(
+            manifest,
+            manifest.Items[0],
+            capture.Payloads,
+            timeoutTarget,
+            new Dictionary<string, string>(),
+            ct);
+
+        Assert.Contains(timeoutStage.Warnings, w => w.Contains("timed out", StringComparison.OrdinalIgnoreCase));
+        Assert.Contains("winget configure winget/config.winget", timeoutStage.RecommendedCommands);
     }
 
     [Fact]

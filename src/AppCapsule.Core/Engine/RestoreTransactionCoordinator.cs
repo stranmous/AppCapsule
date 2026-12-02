@@ -1009,6 +1009,11 @@ public sealed class RestoreTransactionCoordinator
         }
 
         var normalized = PrimitiveSupport.NormalizeWindowsPath(targetPath);
+        if (HasElevatedKnownTokenPrefix(normalized))
+        {
+            return true;
+        }
+
         string?[] elevatedRoots =
         [
             _targetSource.ResolveKnownFolder(KnownFolderToken.ProgramFiles),
@@ -1036,6 +1041,23 @@ public sealed class RestoreTransactionCoordinator
                 (normalized.Length > cleanRoot.Length &&
                  normalized.StartsWith(cleanRoot, StringComparison.OrdinalIgnoreCase) &&
                  normalized[cleanRoot.Length] == '\\'))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static bool HasElevatedKnownTokenPrefix(string normalizedPath)
+    {
+        ReadOnlySpan<string> tokens = ["{{WINDIR}}", "{{PROGRAMFILES}}", "{{PROGRAMFILESX86}}"];
+        foreach (var token in tokens)
+        {
+            if (normalizedPath.Equals(token, StringComparison.OrdinalIgnoreCase) ||
+                (normalizedPath.Length > token.Length &&
+                 normalizedPath.StartsWith(token, StringComparison.OrdinalIgnoreCase) &&
+                 normalizedPath[token.Length] is '\\' or '/'))
             {
                 return true;
             }

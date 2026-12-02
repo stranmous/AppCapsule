@@ -38,18 +38,24 @@ public sealed record DiffChange(
 public sealed record SemanticNormalizationOptions(
     IReadOnlyList<string> ExcludeKeys,
     IReadOnlyList<string> ExcludeSections,
-    IReadOnlyList<string> ExcludeValues)
+    IReadOnlyList<string> ExcludeValues,
+    IReadOnlyList<string>? IncludeValues = null)
 {
     /// <summary>
-    /// Empty normalization options with no exclusions.
+    /// Normalized non-null list of included registry value patterns (empty means include all non-excluded values).
     /// </summary>
-    public static SemanticNormalizationOptions Empty { get; } = new([], [], []);
+    public IReadOnlyList<string> EffectiveIncludeValues => IncludeValues ?? [];
 
     /// <summary>
-    /// Initializes an instance with empty exclusion lists.
+    /// Empty normalization options with no exclusions or include filters.
+    /// </summary>
+    public static SemanticNormalizationOptions Empty { get; } = new([], [], [], []);
+
+    /// <summary>
+    /// Initializes an instance with empty exclusion and include lists.
     /// </summary>
     public SemanticNormalizationOptions()
-        : this([], [], [])
+        : this([], [], [], [])
     {
     }
 }

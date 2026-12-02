@@ -165,6 +165,7 @@ public static partial class AdapterValidator
         ValidateNonBlankStrings(item.ExcludeKeys, $"{prefix}.excludeKeys", errors);
         ValidateNonBlankStrings(item.ExcludeSections, $"{prefix}.excludeSections", errors);
         ValidateNonBlankStrings(item.ExcludeValues, $"{prefix}.excludeValues", errors);
+        ValidateNonBlankStrings(item.IncludeValues, $"{prefix}.includeValues", errors);
         ValidateNonBlankStrings(item.XPaths, $"{prefix}.xpaths", errors);
         ValidateNonBlankStrings(item.IncludeKeyPrefixes, $"{prefix}.includeKeyPrefixes", errors);
         ValidateNonBlankStrings(item.ExcludeKeyPrefixes, $"{prefix}.excludeKeyPrefixes", errors);
@@ -178,6 +179,11 @@ public static partial class AdapterValidator
         if (item.Type != PrimitiveType.CustomHook && !string.IsNullOrWhiteSpace(item.HookId))
         {
             errors.Add($"Item '{item.Id}' specifies hookId '{item.HookId}' but type is not 'custom-hook'.");
+        }
+
+        if (item.Type != PrimitiveType.RegistrySubtree && item.IncludeValues.Count > 0)
+        {
+            errors.Add($"Item '{item.Id}' specifies 'includeValues' which is only supported on 'registry-subtree' items.");
         }
 
         switch (item.Type)

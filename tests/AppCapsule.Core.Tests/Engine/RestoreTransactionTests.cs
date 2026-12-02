@@ -1513,4 +1513,105 @@ public sealed class RestoreTransactionTests : IDisposable
             return Task.CompletedTask;
         }
     }
+
+    [Fact]
+    public async Task ExecuteAsync_MixedHkcuAndHklmManifestWithRequiresElevationFalse_BlocksWithoutSkip_AndAppliesHkcuOnlyWithSkipElevated()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var harness = await CreateHarnessAsync(ct);
+        harness.RestoreTarget.IsElevated = false;
+
+        harness.Source.AddRegistryTree(
+            RegistryRoot.Hkcu,
+            @"Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced",
+            CreateTree(
+                @"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced",
+                ("HideFileExt", RegistryValueKind.DWord, "0")));
+        harness.Source.AddRegistryTree(
+            RegistryRoot.Hklm,
+            @"SYSTEM\CurrentControlSet\Control\FileSystem",
+            CreateTree(
+                @"HKEY_LOCAL_MACHINE\SYSTEM\CurrentControlSet\Control\FileSystem",
+                ("LongPathsEnabled", RegistryValueKind.DWord, "1")));
+
+        var mixedAdapter = new AdapterManifest
+        {
+            SchemaVersion = 1,
+            Id = "system-explorer-tweaks",
+            Name = "Explorer & System Tweaks",
+            Category = AdapterCategory.System,
+            SupportLevel = SupportLevel.Verified,
+            RequiresElevation = false,
+            Items =
+            [
+                new AdapterItem
+                {
+                    Id = "explorer-advanced",
+                    Type = PrimitiveType.RegistrySubtree,
+                    RestoreMode = RestoreMode.Merge,
+                    RegistryKey = @"HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced"
+                },
+                new AdapterItem
+                {
+                    Id = "filesystem-long-paths",
+                    Type = PrimitiveType.RegistrySubtree,
+                    RestoreMode = RestoreMode.Merge,
+                    RegistryKey = @"HKLM\SYSTEM\CurrentControlSet\Control\FileSystem",
+                    IncludeValues = ["LongPathsEnabled"]
+                }
+            ]
+        };
+
+        var captured = await harness.CaptureAsync([mixedAdapter], ct);
+        Assert.Equal(2, captured.Entries.Count);
+
+        // Without --skip-elevated: adapter is blocked, HKLM op is marked RequiresElevation = true, HKCU op = false.
+        var blockingPlan = await harness.Planner.PlanAsync(
+            new RestorePlanRequest
+            {
+                SnapshotId = captured.Snapshot.SnapshotId,
+                TargetSource = harness.TargetSource,
+                Adapters = [mixedAdapter],
+                SkipElevated = false
+            },
+            ct);
+
+        Assert.True(blockingPlan.RequiresElevation);
+        Assert.Contains("system-explorer-tweaks", blockingPlan.ElevatedAdapterIds);
+        var hkcuOp = Assert.Single(blockingPlan.Operations, o => o.ItemId == "explorer-advanced");
+        var hklmOp = Assert.Single(blockingPlan.Operations, o => o.ItemId == "filesystem-long-paths");
+        Assert.False(hkcuOp.RequiresElevation);
+        Assert.True(hklmOp.RequiresElevation);
+
+        await Assert.ThrowsAsync<ElevationRequiredException>(() =>
+            harness.Coordinator.ExecuteAsync(blockingPlan, ct));
+
+        // With --skip-elevated: HKLM entry is skipped cleanly while HKCU item stays Ready and executes.
+        var skipPlan = await harness.Planner.PlanAsync(
+            new RestorePlanRequest
+            {
+                SnapshotId = captured.Snapshot.SnapshotId,
+                TargetSource = harness.TargetSource,
+                Adapters = [mixedAdapter],
+                SkipElevated = true
+            },
+            ct);
+
+        Assert.False(skipPlan.RequiresElevation);
+        Assert.Empty(skipPlan.ElevatedAdapterIds);
+        var planned = Assert.Single(skipPlan.Adapters);
+        Assert.Equal(PlannedAdapterStatus.Ready, planned.Status);
+        var onlyOp = Assert.Single(skipPlan.Operations);
+        Assert.Equal("explorer-advanced", onlyOp.ItemId);
+        Assert.False(onlyOp.RequiresElevation);
+        Assert.Contains(skipPlan.Warnings, w => w.Contains("--skip-elevated", StringComparison.Ordinal));
+
+        var result = await harness.Coordinator.ExecuteAsync(skipPlan, ct);
+        Assert.True(result.Succeeded);
+        Assert.Equal(RestoreExecutionStatus.Committed, result.Status);
+        var restoredHkcu = harness.TargetState.GetRegistryTree(RegistryRoot.Hkcu, @"Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced");
+        Assert.NotNull(restoredHkcu);
+        Assert.Contains(restoredHkcu.Keys[""], e => e.Name == "HideFileExt" && e.ValueData == "0");
+        Assert.Null(harness.TargetState.GetRegistryTree(RegistryRoot.Hklm, @"SYSTEM\CurrentControlSet\Control\FileSystem"));
+    }
 }

@@ -60,6 +60,9 @@ public sealed class CaptureOrchestrator
                 ? "system"
                 : resolution.ChannelName;
 
+            var requiresElevation = manifest.RequiresElevation ||
+                                    manifest.Items.Any(EngineSupport.ItemTargetsHklmRegistry);
+
             results.Add(new AdapterScanResult(
                 manifest.Id,
                 manifest.Name,
@@ -70,7 +73,7 @@ public sealed class CaptureOrchestrator
                 resolution.ChannelRoot,
                 resolution.DetectedVersion,
                 resolution.WingetId,
-                manifest.RequiresElevation));
+                requiresElevation));
         }
 
         return results.AsReadOnly();
@@ -475,7 +478,8 @@ public sealed class CaptureOrchestrator
         var options = new SemanticNormalizationOptions(
             item.ExcludeKeys,
             item.ExcludeSections,
-            item.ExcludeValues);
+            item.ExcludeValues,
+            item.IncludeValues);
 
         try
         {

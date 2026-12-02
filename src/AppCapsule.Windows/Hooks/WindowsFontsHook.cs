@@ -191,11 +191,37 @@ public sealed class WindowsFontsHook : ICustomAdapterHook
                     continue;
                 }
 
+                var normalizedTargetPath = targetPath.Replace('/', '\\');
+                if (IsIdenticalTargetFile(targetSource, normalizedTargetPath, payload.ContentBytes))
+                {
+                    continue;
+                }
+
                 fileWrites.Add(new StagedFileWrite(
-                    targetPath.Replace('/', '\\'),
+                    normalizedTargetPath,
                     payload.ContentBytes,
                     payload.LogicalPath,
                     item.EffectiveRestoreMode));
+
+                static bool IsIdenticalTargetFile(ICaptureSource source, string path, byte[] expectedBytes)
+                {
+                    if (!source.FileExists(path))
+                    {
+                        return false;
+                    }
+
+                    try
+                    {
+                        using var existingStream = source.OpenRead(path);
+                        var existingHash = System.Security.Cryptography.SHA256.HashData(existingStream);
+                        var expectedHash = System.Security.Cryptography.SHA256.HashData(expectedBytes);
+                        return existingHash.AsSpan().SequenceEqual(expectedHash);
+                    }
+                    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                    {
+                        return false;
+                    }
+                }
             }
             else if (payload.EntryKind == EntryKind.Registry)
             {

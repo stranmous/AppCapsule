@@ -322,4 +322,22 @@ internal static class EngineSupport
 
     internal static string GenerateSortableId() =>
         $"{DateTimeOffset.UtcNow:yyyyMMddHHmmssfff}-{Guid.NewGuid().ToString("N")[..8]}";
+
+    internal static bool ItemTargetsHklmRegistry(AdapterItem item) =>
+        item.Type == PrimitiveType.RegistrySubtree &&
+        TargetsHklmRegistryRoot(item.RegistryKey ?? item.Path);
+
+    internal static bool TargetsHklmRegistryRoot(string? rawKeyOrPath)
+    {
+        if (string.IsNullOrWhiteSpace(rawKeyOrPath))
+        {
+            return false;
+        }
+
+        var normalized = rawKeyOrPath.Trim().Replace('/', '\\').TrimStart('\\');
+        var slashIdx = normalized.IndexOf('\\');
+        var rootSegment = slashIdx >= 0 ? normalized[..slashIdx] : normalized;
+        return rootSegment.Equals("HKLM", StringComparison.OrdinalIgnoreCase) ||
+               rootSegment.Equals("HKEY_LOCAL_MACHINE", StringComparison.OrdinalIgnoreCase);
+    }
 }

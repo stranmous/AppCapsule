@@ -135,7 +135,7 @@ public sealed partial class DevPackagesInventoryHook : ICustomAdapterHook
         };
     }
 
-    public Task<RestoreStageResult> StageRestoreAsync(
+    public async Task<RestoreStageResult> StageRestoreAsync(
         AdapterManifest manifest,
         AdapterItem item,
         IReadOnlyList<CapturedPayload> payloads,
@@ -152,42 +152,202 @@ public sealed partial class DevPackagesInventoryHook : ICustomAdapterHook
 
         var commands = new List<string>();
         var checklist = new List<string>();
+        var warnings = new List<string>();
 
-        foreach (var payload in payloads)
+        var inventoryPayload = payloads.FirstOrDefault(p =>
+            string.Equals(p.LogicalPath, DevToolsLogicalPath, StringComparison.OrdinalIgnoreCase));
+        var wingetConfigPayload = payloads.FirstOrDefault(p =>
+            string.Equals(p.LogicalPath, WingetConfigLogicalPath, StringComparison.OrdinalIgnoreCase));
+
+        DevToolsInventory? inventory = null;
+        if (inventoryPayload is not null)
         {
-            ct.ThrowIfCancellationRequested();
+            inventory = JsonSerializer.Deserialize(inventoryPayload.ContentBytes, DevToolsJsonContext.Default.DevToolsInventory);
+        }
 
-            if (string.Equals(payload.LogicalPath, DevToolsLogicalPath, StringComparison.OrdinalIgnoreCase))
+        string? wingetYaml = null;
+        var hasWingetDscPackages = false;
+        if (wingetConfigPayload is not null)
+        {
+            wingetYaml = Encoding.UTF8.GetString(wingetConfigPayload.ContentBytes);
+            hasWingetDscPackages = wingetYaml.Contains("type: Microsoft.WinGet/Package", StringComparison.Ordinal);
+        }
+
+        if (inventory is not null)
+        {
+            if (inventory.Scoop.Count > 0)
             {
-                var inventory = JsonSerializer.Deserialize(payload.ContentBytes, DevToolsJsonContext.Default.DevToolsInventory);
-                if (inventory is null)
+                var targetScoop = await ProbeScoopAsync(targetSource, ct).ConfigureAwait(false);
+                AddToolCommands(commands, checklist, "scoop install", FilterMissingPackages(inventory.Scoop, targetScoop));
+            }
+
+            if (inventory.Choco.Count > 0)
+            {
+                var targetChoco = await ProbeChocoAsync(targetSource, ct).ConfigureAwait(false);
+                AddToolCommands(commands, checklist, "choco install -y", FilterMissingPackages(inventory.Choco, targetChoco));
+            }
+
+            if (inventory.NpmGlobal.Count > 0)
+            {
+                var targetNpm = await ProbeNpmAsync(targetSource, ct).ConfigureAwait(false);
+                AddToolCommands(commands, checklist, "npm install -g", FilterMissingPackages(inventory.NpmGlobal, targetNpm));
+            }
+
+            if (inventory.Pipx.Count > 0)
+            {
+                var targetPipx = await ProbePipxAsync(targetSource, ct).ConfigureAwait(false);
+                AddToolCommands(commands, checklist, "pipx install", FilterMissingPackages(inventory.Pipx, targetPipx));
+            }
+
+            if (inventory.Cargo.Count > 0)
+            {
+                var targetCargo = await ProbeCargoAsync(targetSource, ct).ConfigureAwait(false);
+                AddToolCommands(commands, checklist, "cargo install", FilterMissingPackages(inventory.Cargo, targetCargo));
+            }
+
+            if (inventory.DotnetTools.Count > 0)
+            {
+                var targetDotnet = await ProbeDotnetToolsAsync(targetSource, ct).ConfigureAwait(false);
+                AddToolCommands(commands, checklist, "dotnet tool install -g", FilterMissingPackages(inventory.DotnetTools, targetDotnet));
+            }
+        }
+
+        var capturedWingetIds = inventory?.WingetIds ?? [];
+        if (capturedWingetIds.Count > 0 || hasWingetDscPackages)
+        {
+            var (targetWingetIds, wingetSkippedOffline, wingetTimedOut, wingetWarning) =
+                await ProbeWingetAsync(_wingetTimeout, targetSource, ct).ConfigureAwait(false);
+
+            if (wingetTimedOut)
+            {
+                if (!string.IsNullOrWhiteSpace(wingetWarning))
                 {
-                    continue;
+                    warnings.Add(wingetWarning);
                 }
 
-                AddToolCommands(commands, checklist, "scoop install", inventory.Scoop);
-                AddToolCommands(commands, checklist, "choco install -y", inventory.Choco);
-                AddToolCommands(commands, checklist, "npm install -g", inventory.NpmGlobal);
-                AddToolCommands(commands, checklist, "pipx install", inventory.Pipx);
-                AddToolCommands(commands, checklist, "cargo install", inventory.Cargo);
-                AddToolCommands(commands, checklist, "dotnet tool install -g", inventory.DotnetTools);
+                AddWingetInstallRecommendations(
+                    commands,
+                    checklist,
+                    capturedWingetIds,
+                    hasWingetDscPackages,
+                    preferDscConfigure: hasWingetDscPackages);
             }
-            else if (string.Equals(payload.LogicalPath, WingetConfigLogicalPath, StringComparison.OrdinalIgnoreCase))
+            else if (wingetSkippedOffline)
             {
-                var yaml = Encoding.UTF8.GetString(payload.ContentBytes);
-                if (yaml.Contains("type: Microsoft.WinGet/Package", StringComparison.Ordinal))
+                AddWingetInstallRecommendations(
+                    commands,
+                    checklist,
+                    capturedWingetIds,
+                    hasWingetDscPackages,
+                    preferDscConfigure: hasWingetDscPackages);
+            }
+            else
+            {
+                var installedWinget = new HashSet<string>(targetWingetIds, StringComparer.OrdinalIgnoreCase);
+                var effectiveIds = capturedWingetIds.Count > 0
+                    ? capturedWingetIds
+                    : ExtractDscWingetPackageIds(wingetYaml);
+
+                if (effectiveIds.Count > 0)
                 {
-                    commands.Add("winget configure winget/config.winget");
-                    checklist.Add("Apply exported winget DSC v3 configuration: winget configure winget/config.winget");
+                    var missingWinget = effectiveIds
+                        .Where(id => !installedWinget.Contains(id))
+                        .Distinct(StringComparer.OrdinalIgnoreCase)
+                        .ToList();
+
+                    if (missingWinget.Count > 0)
+                    {
+                        var allMissing = missingWinget.Count == effectiveIds.Distinct(StringComparer.OrdinalIgnoreCase).Count();
+                        AddWingetInstallRecommendations(
+                            commands,
+                            checklist,
+                            missingWinget,
+                            hasWingetDscPackages,
+                            preferDscConfigure: hasWingetDscPackages && allMissing);
+                    }
+                }
+                else if (hasWingetDscPackages)
+                {
+                    AddWingetInstallRecommendations(
+                        commands,
+                        checklist,
+                        [],
+                        hasWingetDscPackages: true,
+                        preferDscConfigure: true);
                 }
             }
         }
 
-        return Task.FromResult(new RestoreStageResult
+        return new RestoreStageResult
         {
             RecommendedCommands = commands.AsReadOnly(),
+            Warnings = warnings.AsReadOnly(),
             Checklist = checklist.AsReadOnly()
-        });
+        };
+    }
+
+    private static IReadOnlyList<DevPackageEntry> FilterMissingPackages(
+        IReadOnlyList<DevPackageEntry> captured,
+        IReadOnlyList<DevPackageEntry> targetInstalled)
+    {
+        if (targetInstalled.Count == 0)
+        {
+            return captured;
+        }
+
+        var installedNames = new HashSet<string>(
+            targetInstalled.Select(static p => p.Name),
+            StringComparer.OrdinalIgnoreCase);
+
+        return captured
+            .Where(p => !installedNames.Contains(p.Name))
+            .ToList();
+    }
+
+    private static void AddWingetInstallRecommendations(
+        List<string> commands,
+        List<string> checklist,
+        IReadOnlyList<string> wingetIds,
+        bool hasWingetDscPackages,
+        bool preferDscConfigure)
+    {
+        if (hasWingetDscPackages && preferDscConfigure)
+        {
+            commands.Add("winget configure winget/config.winget");
+            checklist.Add("Apply exported winget DSC v3 configuration: winget configure winget/config.winget");
+            return;
+        }
+
+        foreach (var id in wingetIds)
+        {
+            var cmd = $"winget install --id {id} --exact --accept-package-agreements --accept-source-agreements";
+            commands.Add(cmd);
+            checklist.Add($"Install missing winget package '{id}': {cmd}");
+        }
+    }
+
+    private static IReadOnlyList<string> ExtractDscWingetPackageIds(string? wingetYaml)
+    {
+        if (string.IsNullOrWhiteSpace(wingetYaml))
+        {
+            return [];
+        }
+
+        var ids = new List<string>();
+        foreach (var line in SplitLines(wingetYaml))
+        {
+            var trimmed = line.Trim();
+            if (trimmed.StartsWith("id:", StringComparison.OrdinalIgnoreCase))
+            {
+                var value = trimmed[3..].Trim().Trim('\'', '"');
+                if (!string.IsNullOrWhiteSpace(value))
+                {
+                    ids.Add(value);
+                }
+            }
+        }
+
+        return ids;
     }
 
     private static async Task<(IReadOnlyList<string> Ids, bool SkippedOffline, bool TimedOut, string? Warning)> ProbeWingetAsync(

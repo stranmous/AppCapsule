@@ -590,7 +590,7 @@ public sealed class SemanticNormalizer
 
             foreach (var entry in rawEntries)
             {
-                if (IsRegistryValueExcluded(snapshot.RootPath, subKey, entry.Name, options))
+                if (!IsRegistryValueIncluded(snapshot.RootPath, subKey, entry.Name, options))
                 {
                     continue;
                 }
@@ -598,7 +598,7 @@ public sealed class SemanticNormalizer
                 deduped[entry.Name] = entry;
             }
 
-            if (hadOriginalEntries && deduped.Count == 0)
+            if ((options.EffectiveIncludeValues.Count > 0 || hadOriginalEntries) && deduped.Count == 0)
             {
                 continue;
             }
@@ -726,12 +726,13 @@ public sealed class SemanticNormalizer
                 continue;
             }
 
+            var hasIncludeValues = options.EffectiveIncludeValues.Count > 0;
             var kept = valuesMap.Values
-                .Where(v => !IsRegistryValueExcluded(rootPath: null, keyPath, v.Name, options))
+                .Where(v => IsRegistryValueIncluded(rootPath: null, keyPath, v.Name, options))
                 .OrderBy(static v => v.Name, StringComparer.OrdinalIgnoreCase)
                 .ToList();
 
-            if (keysHadOriginalEntries[keyPath] && kept.Count == 0)
+            if ((hasIncludeValues || keysHadOriginalEntries[keyPath]) && kept.Count == 0)
             {
                 continue;
             }
@@ -1145,6 +1146,62 @@ public sealed class SemanticNormalizer
                 }
             }
             else if (GlobMatcher.Matches(pattern, dotPath, '.', StringComparison.Ordinal))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static bool IsRegistryValueIncluded(
+        string? rootPath,
+        string subKey,
+        string valueName,
+        SemanticNormalizationOptions options)
+    {
+        if (IsRegistryValueExcluded(rootPath, subKey, valueName, options))
+        {
+            return false;
+        }
+
+        var includeValues = options.EffectiveIncludeValues;
+        if (includeValues.Count == 0)
+        {
+            return true;
+        }
+
+        return MatchesRegistryValuePatternSet(rootPath, subKey, valueName, includeValues);
+    }
+
+    private static bool MatchesRegistryValuePatternSet(
+        string? rootPath,
+        string subKey,
+        string valueName,
+        IReadOnlyList<string> patterns)
+    {
+        if (patterns.Count == 0)
+        {
+            return false;
+        }
+
+        var cleanSubKey = NormalizeRegistrySubKeyPath(subKey);
+        var fullPath = string.IsNullOrEmpty(cleanSubKey)
+            ? valueName
+            : $"{cleanSubKey}\\{valueName}";
+
+        if (MatchesRegistryValuePatterns(fullPath, valueName, patterns))
+        {
+            return true;
+        }
+
+        if (!string.IsNullOrWhiteSpace(rootPath))
+        {
+            var cleanRoot = NormalizeRegistrySubKeyPath(rootPath);
+            var rootedPath = string.IsNullOrEmpty(cleanSubKey)
+                ? $"{cleanRoot}\\{valueName}"
+                : $"{cleanRoot}\\{cleanSubKey}\\{valueName}";
+            if (MatchesRegistryValuePatterns(rootedPath, valueName, patterns))
             {
                 return true;
             }

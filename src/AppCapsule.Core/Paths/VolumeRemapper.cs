@@ -12,7 +12,7 @@ namespace AppCapsule.Core.Paths;
 public sealed partial class VolumeRemapper
 {
     [GeneratedRegex(
-        @"\{\{(?<token>APPDATA|LOCALAPPDATA|USERPROFILE|PROGRAMDATA|PROGRAMFILES|PROGRAMFILESX86|VOLUME:(?<vol>[^}\r\n]+)|FOREIGN_VOLUME:(?<fvol>[^}\r\n]+))\}\}",
+        @"\{\{(?<token>APPDATA|LOCALAPPDATA|USERPROFILE|PROGRAMDATA|PROGRAMFILES|PROGRAMFILESX86|WINDIR|VOLUME:(?<vol>[^}\r\n]+)|FOREIGN_VOLUME:(?<fvol>[^}\r\n]+))\}\}",
         RegexOptions.CultureInvariant)]
     private static partial Regex TokenRegex();
 

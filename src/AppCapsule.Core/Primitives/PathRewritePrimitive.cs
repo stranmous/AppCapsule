@@ -15,7 +15,7 @@ namespace AppCapsule.Core.Primitives;
 public sealed partial class PathRewritePrimitive : IAdapterPrimitive
 {
     [GeneratedRegex(
-        @"\{\{(?:APPDATA|LOCALAPPDATA|USERPROFILE|PROGRAMDATA|PROGRAMFILES|PROGRAMFILESX86|VOLUME:[^}\r\n]+|FOREIGN_VOLUME:[^}\r\n]+)\}\}(?:[^""'\r\n<>|?*,\}\]]*)",
+        @"\{\{(?:APPDATA|LOCALAPPDATA|USERPROFILE|PROGRAMDATA|PROGRAMFILES|PROGRAMFILESX86|WINDIR|VOLUME:[^}\r\n]+|FOREIGN_VOLUME:[^}\r\n]+)\}\}(?:[^""'\r\n<>|?*,\}\]]*)",
         RegexOptions.CultureInvariant)]
     private static partial Regex TokenizedPathReferenceRegex();
 

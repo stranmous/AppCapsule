@@ -203,11 +203,26 @@ internal static partial class PrimitiveSupport
             }
         }
 
+        if (!map.ContainsKey(KnownFolderToken.Windows))
+        {
+            var fallbackWinDir = ResolveWindowsDirectory(source);
+            if (!string.IsNullOrWhiteSpace(fallbackWinDir))
+            {
+                map[KnownFolderToken.Windows] = fallbackWinDir;
+            }
+        }
+
         return map;
     }
 
     internal static string? ResolveWindowsDirectory(ICaptureSource source)
     {
+        var explicitWindowsDir = source.ResolveKnownFolder(KnownFolderToken.Windows);
+        if (!string.IsNullOrWhiteSpace(explicitWindowsDir))
+        {
+            return explicitWindowsDir;
+        }
+
         var programData = source.ResolveKnownFolder(KnownFolderToken.ProgramData);
         if (!string.IsNullOrWhiteSpace(programData))
         {
@@ -265,6 +280,7 @@ internal static partial class PrimitiveSupport
             ("%PROGRAMFILES%", source.ResolveKnownFolder(KnownFolderToken.ProgramFiles)),
             ("{{PROGRAMFILES}}", source.ResolveKnownFolder(KnownFolderToken.ProgramFiles)),
             ("%WINDIR%", ResolveWindowsDirectory(source)),
+            ("{{WINDIR}}", ResolveWindowsDirectory(source)),
             ("%SYSTEMROOT%", ResolveWindowsDirectory(source))
         };
 

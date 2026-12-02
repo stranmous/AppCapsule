@@ -149,6 +149,7 @@ public sealed class AdapterLoader
                     ExcludeKeys = FreezeStrings(itemDto.ExcludeKeys, $"items[{index}].excludeKeys", sourcePath),
                     ExcludeSections = FreezeStrings(itemDto.ExcludeSections, $"items[{index}].excludeSections", sourcePath),
                     ExcludeValues = FreezeStrings(itemDto.ExcludeValues, $"items[{index}].excludeValues", sourcePath),
+            IncludeValues = FreezeStrings(itemDto.IncludeValues, $"items[{index}].includeValues", sourcePath),
                     XPaths = FreezeStrings(itemDto.XPaths, $"items[{index}].xpaths", sourcePath),
                     IncludeKeyPrefixes = FreezeStrings(itemDto.IncludeKeyPrefixes, $"items[{index}].includeKeyPrefixes", sourcePath),
                     ExcludeKeyPrefixes = FreezeStrings(itemDto.ExcludeKeyPrefixes, $"items[{index}].excludeKeyPrefixes", sourcePath),

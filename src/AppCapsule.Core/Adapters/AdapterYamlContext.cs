@@ -60,6 +60,7 @@ internal sealed class YamlAdapterItem
     public List<string>? ExcludeKeys { get; set; }
     public List<string>? ExcludeSections { get; set; }
     public List<string>? ExcludeValues { get; set; }
+    public List<string>? IncludeValues { get; set; }
 
     [YamlMember(Alias = "xpaths", ApplyNamingConventions = false)]
     public List<string>? XPaths { get; set; }
