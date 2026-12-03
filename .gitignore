@@ -8,5 +8,23 @@ TestResults/
 *.user
 *.suo
 *.log
+*.db
 *.db-wal
 *.db-shm
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
+*.vscdb
+*.capsule
+
+# Local env, secrets, and private keys
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.pfx
+*.p12
+*.kdbx
+*.snk
+vault/

@@ -29,3 +29,15 @@ This guide orients coding and review subagents working in `AppCapsule`.
 3. **xunit.v3 + Microsoft.Testing.Platform:** Test `.csproj` files are standalone executables (`<OutputType>Exe</OutputType>`) referencing `xunit.v3` + `xunit.v3.mtp-v2`—do **not** add `Microsoft.NET.Test.Sdk` or `xunit.runner.visualstudio`.
 4. **YamlDotNet Static AOT:** Register every YAML-deserialized class/record/enum inside a `partial class` decorated with `[YamlStaticContext]` and `[YamlSerializable(typeof(...))]` inheriting `YamlDotNet.Serialization.StaticContext`, and deserialize via `StaticDeserializerBuilder`.
 5. **Isolated Windows Tests:** Registry tests must target unique keys under `HKCU\Software\AppCapsule_Test_*` and delete them in `Dispose`/`finally`. File/vault tests must use unique temp directories cleaned on teardown.
+6. **Environment Overrides:** Copy [`.env.example`](../../.env.example) to `.env` only for local path overrides; never commit `.env`, vault databases, or private keys.
+
+## Cloud vs. Local Boundary
+
+Collaborating agents split work across two execution environments via [TASK_BOARD.md](../../TASK_BOARD.md) and [agent logs](../agent-logs/TEMPLATE.md):
+
+| Scope | Headless Linux Cloud (`cloud`) | Local Windows Host (`antigravity`) |
+|---|---|---|
+| **Projects Built & Tested** | `src/AppCapsule.Core` (`net10.0`), `tests/AppCapsule.Core.Tests`, YAML schema & `adapters/**` | Full `AppCapsule.slnx` including `AppCapsule.Windows`, `AppCapsule.Cli`, `AppCapsule.Windows.Tests`, `AppCapsule.Desktop` |
+| **Safe Workloads** | Core engine primitives, CAS vault, `APPCAP01` `Argon2id` + `AES-256-GCM`, `--format git-dir`, `capsule gc`, managed REGF offline rescue logic + synthetic fixtures | Win32 Registry (`HKCU`/`HKLM`), DPAPI (`CryptProtectData`), Restart Manager (`RmGetList`), MSIX `Registry.dat`, `SeBackupPrivilege`, ETW `TraceEvent`, Windows Sandbox (`.wsb`), Avalonia GUI |
+| **Cross-Compile Check** | Optional compile verification only via `-p:EnableWindowsTargeting=true` | Required for all `AppCapsule.Windows.Tests`, `win-x64` single-file publish, and live-machine verification |
+| **Sign-Off & Merge** | Records all deferred Windows checks explicitly under `Verification & Limits` in its log | Runs full `dotnet test AppCapsule.slnx` and Windows hardware/OS checks before merging to `main` |

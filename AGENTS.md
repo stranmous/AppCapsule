@@ -6,28 +6,50 @@ AppCapsule is a reproducible Windows workstation configuration manager and offli
 
 Read these docs before making changes:
 - **[Documentation Index](docs/README.md)** — Overview of all project, architecture, and agent docs.
-- **[Agent Onboarding Guide](docs/agents/README.md)** — Repository layout, global constraints, SDD/TDD workflow, and Windows-specific gotchas.
+- **[Live Task Board](TASK_BOARD.md)** — Active ownership, cloud-ready tasks, branch reservations, and non-overlapping file scopes.
+- **[Agent Log Template](docs/agent-logs/TEMPLATE.md)** — Mandatory per-task implementation, audit, and reviewer sign-off log (`YYYY-MM-DD_<TaskID>_<agent>_<slug>.md`).
+- **[Environment Example](.env.example)** — Optional local environment variable overrides (dummy values only).
+- **[Agent Onboarding Guide](docs/agents/README.md)** — Repository layout, Cloud vs. Local boundary, global constraints, SDD/TDD workflow, and OS-specific gotchas.
 - **[Coding Standards](docs/agents/coding-standards.md)** — C# 14, NativeAOT rules for `AppCapsule.Core`, DPAPI/secret hygiene, and elevation safety rules.
 - **[System Architecture](docs/architecture.md)** — Core/Windows/CLI/Desktop design, CAS vault, 8 primitives, transactional rollback, and Wedge B rescue.
 - **[Adapter Authoring Guide](docs/adapters-authoring.md)** — Declarative YAML manifest schema, channels (`win32`/`msix`/`scoop`/`portable`), and `merge`/`replace` semantics.
 - **[Design Specification](docs/superpowers/specs/2026-11-30-appcapsule-design.md)** — Authoritative product & engineering spec.
-- **[Milestone 1 Plan](docs/superpowers/plans/2026-11-30-milestone-1-core-cli-mvp.md)** — Active TDD implementation plan.
+- **[Milestone 1 Plan](docs/superpowers/plans/2026-11-30-milestone-1-core-cli-mvp.md)** — Completed M1 TDD implementation plan.
 
-## Essential Commands (PowerShell)
+## Runtime & Toolchain Versions
+
+- **.NET SDK:** `.NET 10.0 LTS` (`global.json` pins `10.0.404` with `"rollForward": "latestFeature"`), **C# 14** (`TreatWarningsAsErrors=true`, `Nullable=enable`).
+- **Test Runner:** `xunit.v3` (`4.0.3`) + `Microsoft.Testing.Platform` (`xunit.v3.mtp-v2`).
+- **Target Frameworks:** `AppCapsule.Core` & `AppCapsule.Core.Tests` target `net10.0` (cross-platform); `AppCapsule.Windows`, `AppCapsule.Cli`, and `AppCapsule.Windows.Tests` target `net10.0-windows10.0.19041.0`.
+
+## Essential Commands
 
 ```powershell
-# Build entire solution (warnings treated as errors)
-dotnet build AppCapsule.slnx
+# Restore & build (Windows full solution; warnings treated as errors)
+dotnet restore AppCapsule.slnx
+dotnet build AppCapsule.slnx --no-restore
 
-# Run all unit & integration tests (Microsoft.Testing.Platform + xunit.v3)
+# Run all tests on Windows (Core + Windows + CLI)
 dotnet test AppCapsule.slnx
 
-# Verify AOT analyzer compliance on AppCapsule.Core
-dotnet build src/AppCapsule.Core/AppCapsule.Core.csproj -c Release -p:EnableAotAnalyzer=true
+# Headless Linux / Cloud CI commands (Core + Core.Tests only)
+dotnet test tests/AppCapsule.Core.Tests/AppCapsule.Core.Tests.csproj
 
-# Publish self-contained single-file portable CLI
+# Lint / AOT & trimming analyzer verification on AppCapsule.Core (runs on Linux & Windows)
+dotnet build src/AppCapsule.Core/AppCapsule.Core.csproj -c Release -p:EnableAotAnalyzer=true --no-incremental
+
+# Publish self-contained single-file portable CLI (Windows host)
 dotnet publish src/AppCapsule.Cli/AppCapsule.Cli.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -o artifacts/publish-m1
 ```
+
+## Multi-Agent Git & Collaboration Rules
+
+See [docs/agents/README.md](docs/agents/README.md#cloud-vs-local-boundary) for the full **Cloud vs. Local Boundary** matrix.
+
+1. **Never commit directly to `main`:** Always branch from `main` using `antigravity/<TaskID>-<slug>`, `cloud/<TaskID>-<slug>`, or `codex/<TaskID>-<slug>`.
+2. **Commit Prefix:** Prefix every commit message with `[antigravity]`, `[cloud]`, or `[codex]` (e.g., `[cloud] feat(core): add APPCAP01 streaming encryption`).
+3. **Claim Before Coding:** Check [TASK_BOARD.md](TASK_BOARD.md) before starting work and never modify files scoped to another `In Progress` task.
+4. **Mandatory Agent Log per PR:** No branch/PR is complete without creating its dedicated log file in `docs/agent-logs/YYYY-MM-DD_<TaskID>_<agent>_<slug>.md` using [docs/agent-logs/TEMPLATE.md](docs/agent-logs/TEMPLATE.md).
 
 ## Non-Negotiable Guardrails
 

@@ -9,8 +9,10 @@ Welcome to the documentation hub for **AppCapsule**—a reproducible Windows 10/
 
 ## Agent & Engineering Workflow Docs
 
-- **[Repository Root Entry Point](../AGENTS.md)** — High-level guardrails and quick commands.
-- **[Agent Onboarding & Workflow Guide](agents/README.md)** — Project layout, verbatim Global Constraints, TDD/SDD workflow, and verified Windows toolchain notes.
+- **[Repository Root Entry Point](../AGENTS.md)** — High-level guardrails, runtime versions, Git rules, and quick commands.
+- **[Live Task Board](../TASK_BOARD.md)** — Multi-agent task ownership, branch reservations, and Cloud vs. Local queues.
+- **[Agent Log Template & Logs](agent-logs/TEMPLATE.md)** — Mandatory per-task implementation, verification, and sign-off records.
+- **[Agent Onboarding & Workflow Guide](agents/README.md)** — Project layout, Cloud vs. Local boundary, Global Constraints, TDD/SDD workflow, and verified Windows toolchain notes.
 - **[Coding & Security Standards](agents/coding-standards.md)** — C# 14 / .NET 10 rules, AOT boundaries, DPAPI/secret scrubbing invariants, and test isolation standards.
 
 ## Specs & Implementation Plans
