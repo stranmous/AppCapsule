@@ -1,0 +1,16 @@
+schemaVersion: 1
+id: rescue-wifi-profiles
+name: Offline Wi-Fi Profiles (Rescue Only)
+version: "1.0.0"
+category: rescue
+supportLevel: rescue_only
+requiresElevation: false
+
+items:
+  - id: wifi-profiles
+    type: custom-hook
+    hookId: wifi-profiles-offline
+    path: "%PROGRAMDATA%/Microsoft/Wlansvc/Profiles/Interfaces"
+
+postRestoreNotes:
+  - "Rescued Wi-Fi profile XML files are archived for reference only and are never auto-imported via 'netsh wlan' during 'capsule restore'. Re-enter DPAPI-protected Wi-Fi passphrases on the new Windows installation."
