@@ -1346,7 +1346,7 @@ public sealed class RestoreTransactionTests : IDisposable
         public bool FileExists(string path)
         {
             var norm = NormalizePath(path);
-            return _virtualFiles.ContainsKey(norm) || File.Exists(norm);
+            return _virtualFiles.ContainsKey(norm) || File.Exists(ToHostPath(path));
         }
 
         public Stream OpenRead(string path)
@@ -1357,12 +1357,13 @@ public sealed class RestoreTransactionTests : IDisposable
                 return new MemoryStream(bytes, writable: false);
             }
 
-            return File.OpenRead(norm);
+            return File.OpenRead(ToHostPath(path));
         }
 
         public IEnumerable<string> EnumerateFiles(string root, string includeGlob)
         {
             var norm = NormalizePath(root).TrimEnd('\\');
+            var hostRoot = ToHostPath(root).TrimEnd(Path.DirectorySeparatorChar);
             var results = new SortedSet<string>(StringComparer.OrdinalIgnoreCase);
 
             if (_virtualFiles.ContainsKey(norm))
@@ -1381,19 +1382,19 @@ public sealed class RestoreTransactionTests : IDisposable
                 }
             }
 
-            if (File.Exists(norm))
+            if (File.Exists(hostRoot))
             {
-                results.Add(norm);
+                results.Add(NormalizePath(hostRoot));
             }
-            else if (Directory.Exists(norm))
+            else if (Directory.Exists(hostRoot))
             {
-                foreach (var f in Directory.EnumerateFiles(norm, "*", SearchOption.AllDirectories))
+                foreach (var f in Directory.EnumerateFiles(hostRoot, "*", SearchOption.AllDirectories))
                 {
                     results.Add(NormalizePath(f));
                 }
             }
 
-            return results;
+            return results.Select(ToHostPath).ToList();
         }
 
         public RegistryTreeSnapshot? ReadRegistrySubtree(RegistryRoot root, string subKeyPath, string? msixPackageFamily = null) =>
@@ -1409,9 +1410,10 @@ public sealed class RestoreTransactionTests : IDisposable
                 return bytes;
             }
 
-            if (File.Exists(norm))
+            var hostPath = ToHostPath(dbPath);
+            if (File.Exists(hostPath))
             {
-                return File.ReadAllBytes(norm);
+                return File.ReadAllBytes(hostPath);
             }
 
             throw new FileNotFoundException(dbPath);
@@ -1424,6 +1426,9 @@ public sealed class RestoreTransactionTests : IDisposable
             _channels.Where(c => manifest.Channels.ContainsKey(c.ChannelName)).ToList().AsReadOnly();
 
         private static string NormalizePath(string path) => path.Replace('/', '\\');
+
+        private static string ToHostPath(string path) =>
+            Path.DirectorySeparatorChar == '/' ? path.Replace('\\', '/') : path.Replace('/', '\\');
     }
 
     private sealed class MockRestoreTarget(TargetMutableState state) : IRestoreTarget
@@ -1439,26 +1444,31 @@ public sealed class RestoreTransactionTests : IDisposable
 
         public bool IsCurrentProcessElevated() => IsElevated;
 
-        public IReadOnlyList<RestoreTargetLockInfo> InspectLocks(IReadOnlyList<string> filePaths) =>
-            ActiveLocks.Where(l => filePaths.Contains(l.LockedPath, StringComparer.OrdinalIgnoreCase)).ToList().AsReadOnly();
+        public IReadOnlyList<RestoreTargetLockInfo> InspectLocks(IReadOnlyList<string> filePaths)
+        {
+            var normalizedTargets = filePaths.Select(ToHostPath).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            return ActiveLocks.Where(l => normalizedTargets.Contains(ToHostPath(l.LockedPath))).ToList().AsReadOnly();
+        }
 
         public Task<bool> TryGracefulCloseAsync(IReadOnlyList<int> pids, TimeSpan timeout, CancellationToken ct) =>
             Task.FromResult(OnTryGracefulClose?.Invoke(pids) ?? false);
 
         public async Task WriteFileAtomicAsync(string targetPath, byte[] bytes, CancellationToken ct)
         {
-            OnWriteFile?.Invoke(targetPath);
-            WrittenFilePaths.Add(targetPath);
-            Directory.CreateDirectory(Path.GetDirectoryName(targetPath)!);
-            await File.WriteAllBytesAsync(targetPath, bytes, ct);
+            var hostPath = ToHostPath(targetPath);
+            OnWriteFile?.Invoke(hostPath);
+            WrittenFilePaths.Add(hostPath);
+            Directory.CreateDirectory(Path.GetDirectoryName(hostPath)!);
+            await File.WriteAllBytesAsync(hostPath, bytes, ct);
         }
 
         public Task DeleteFileIfExistsAsync(string targetPath, CancellationToken ct)
         {
-            DeletedFilePaths.Add(targetPath);
-            if (File.Exists(targetPath))
+            var hostPath = ToHostPath(targetPath);
+            DeletedFilePaths.Add(hostPath);
+            if (File.Exists(hostPath))
             {
-                File.Delete(targetPath);
+                File.Delete(hostPath);
             }
 
             return Task.CompletedTask;
@@ -1496,7 +1506,8 @@ public sealed class RestoreTransactionTests : IDisposable
             CancellationToken ct)
         {
             LastSqliteTableName = tableName;
-            using var conn = new SqliteConnection($"Data Source={dbPath};Pooling=False");
+            var hostDbPath = ToHostPath(dbPath);
+            using var conn = new SqliteConnection($"Data Source={hostDbPath};Pooling=False");
             conn.Open();
             using var tx = conn.BeginTransaction();
             foreach (var (key, value) in entries)
@@ -1512,6 +1523,9 @@ public sealed class RestoreTransactionTests : IDisposable
             tx.Commit();
             return Task.CompletedTask;
         }
+
+        private static string ToHostPath(string path) =>
+            Path.DirectorySeparatorChar == '/' ? path.Replace('\\', '/') : path.Replace('/', '\\');
     }
 
     [Fact]
