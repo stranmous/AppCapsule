@@ -208,13 +208,31 @@ public sealed partial class OfflineDriveSource : ICaptureSource
         _hostnameOverride = options.HostnameOverride;
         _windowsVersionOverride = options.WindowsVersionOverride;
 
-        var fullSource = Path.GetFullPath(options.SourceRoot).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        var fullSource = NormalizeSourceRoot(options.SourceRoot);
         if (!_fileSystem.DirectoryExists(fullSource))
         {
             throw new DirectoryNotFoundException($"Offline rescue source root '{fullSource}' does not exist.");
         }
 
         (_driveRoot, _selectedUser, _userProfileRoot) = ResolveRootsAndUser(fullSource, options.TargetUser, _fileSystem);
+    }
+
+    public static string NormalizeSourceRoot(string sourceRoot)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(sourceRoot);
+        var full = Path.GetFullPath(sourceRoot);
+        var trimmed = full.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        if (trimmed.Length == 0)
+        {
+            return Path.DirectorySeparatorChar.ToString();
+        }
+
+        if (trimmed.Length == 2 && char.IsAsciiLetter(trimmed[0]) && trimmed[1] == ':')
+        {
+            return trimmed + Path.DirectorySeparatorChar;
+        }
+
+        return trimmed;
     }
 
     public SourceKind SourceKind => SourceKind.OfflineDrive;
@@ -368,7 +386,8 @@ public sealed partial class OfflineDriveSource : ICaptureSource
         }
         else if (root == RegistryRoot.Hkcu)
         {
-            if (normalizedSubKey.StartsWith(@"Software\Classes", StringComparison.OrdinalIgnoreCase))
+            if (normalizedSubKey.Equals(@"Software\Classes", StringComparison.OrdinalIgnoreCase) ||
+                normalizedSubKey.StartsWith(@"Software\Classes\", StringComparison.OrdinalIgnoreCase))
             {
                 var localAppData = ResolveKnownFolder(KnownFolderToken.LocalAppData)!;
                 hiveFilePath = Path.Combine(localAppData, "Microsoft", "Windows", "UsrClass.dat");

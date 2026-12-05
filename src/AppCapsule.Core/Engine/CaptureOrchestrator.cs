@@ -55,6 +55,11 @@ public sealed class CaptureOrchestrator
         foreach (var manifest in adapters)
         {
             ArgumentNullException.ThrowIfNull(manifest);
+            if (manifest.SupportLevel == SupportLevel.RescueOnly && source.SourceKind != SourceKind.OfflineDrive)
+            {
+                continue;
+            }
+
             var resolution = _channelResolver.ResolveForCapture(manifest, source);
             var channel = resolution.Status == ChannelResolutionStatus.NoChannelsDefined
                 ? "system"
@@ -191,6 +196,11 @@ public sealed class CaptureOrchestrator
             ct.ThrowIfCancellationRequested();
 
             if (filterSet is not null && !filterSet.Contains(manifest.Id))
+            {
+                continue;
+            }
+
+            if (manifest.SupportLevel == SupportLevel.RescueOnly && request.Source.SourceKind != SourceKind.OfflineDrive)
             {
                 continue;
             }

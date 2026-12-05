@@ -420,6 +420,7 @@ internal static class ConsoleRenderers
                 PlannedAdapterStatus.RequiresPackageInstall => "[yellow]Requires Package Install[/]",
                 PlannedAdapterStatus.SkippedElevated => "[yellow]Skipped (Elevated)[/]",
                 PlannedAdapterStatus.SkippedNotInSnapshot => "[grey]Skipped (Not in Snapshot)[/]",
+                PlannedAdapterStatus.SkippedRescueOnly => "[grey]Skipped (Rescue Only)[/]",
                 PlannedAdapterStatus.MissingManifest => "[yellow]Missing Manifest[/]",
                 PlannedAdapterStatus.BlockedCompatibility => "[red]Blocked (Compatibility)[/]",
                 _ => Markup.Escape(adapter.Status.ToString())

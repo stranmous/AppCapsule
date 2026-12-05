@@ -75,7 +75,7 @@
 
 ### Reviewer Sign-off
 
-- **Reviewer (`antigravity` | `cloud` | `user`):** `Pending`
-- **Review Date (UTC):** `Pending`
-- **Verification on Target Host:** `Pending`
-- **Sign-off Notes:** `Pending local Windows dotnet test AppCapsule.slnx verification before merge to main`
+- **Reviewer (`antigravity` | `cloud` | `user`):** `antigravity`
+- **Review Date (UTC):** `2026-12-05T23:16:30Z`
+- **Verification on Target Host:** `dotnet build AppCapsule.slnx --no-restore` (`0 Warning(s), 0 Error(s)`), `dotnet test AppCapsule.slnx` (`175 / 175` passed, `0` failed, `0` skipped), `dotnet build src/AppCapsule.Core/AppCapsule.Core.csproj -c Release -p:EnableAotAnalyzer=true --no-incremental` (`0 Warning(s), 0 Error(s)`).
+- **Sign-off Notes:** `Reconciled TASK_BOARD.md (M2-01..M2-03 Done, M2-04 Ready Local); applied 4 Windows audit fixes: (1) OfflineDriveSource.NormalizeSourceRoot preserving trailing slash on 2-char Windows drive roots + exact Software\Classes\ boundary check, (2) SupportLevel.RescueOnly guards across CaptureOrchestrator/EngineModels/RestorePlanner/ConsoleRenderers, (3) WifiProfilesOfflineHook + BrowserBookmarksOfflineHook registered in WindowsHookRegistry (8 hooks), and (4) updated built-in adapter/hook count assertions (20->22, 6->8) plus 3 regression tests in OfflineDriveSourceTests; approved and merged to main.`

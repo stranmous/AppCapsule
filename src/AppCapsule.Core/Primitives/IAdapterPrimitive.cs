@@ -932,8 +932,8 @@ internal static partial class PrimitiveSupport
             return true;
         }
 
-        return path.StartsWith(@"\\", StringComparison.Ordinal) ||
-               path.StartsWith("//", StringComparison.Ordinal) ||
+        return path.StartsWith('\\') ||
+               path.StartsWith('/') ||
                path.StartsWith('%') ||
                path.StartsWith("{{", StringComparison.Ordinal);
     }

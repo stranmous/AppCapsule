@@ -297,6 +297,182 @@ public sealed class OfflineDriveSourceTests : IDisposable
         Assert.Contains("rescue-wifi-profiles", htmlText);
     }
 
+    [Fact]
+    public void NormalizeSourceRoot_PreservesWindowsDriveRootSlash()
+    {
+        if (Path.DirectorySeparatorChar == '\\')
+        {
+            Assert.Equal(@"D:\", OfflineDriveSource.NormalizeSourceRoot(@"D:\"));
+            Assert.Equal(@"D:\Users\Old", OfflineDriveSource.NormalizeSourceRoot(@"D:\Users\Old\"));
+            Assert.Equal(@"D:\Users\Old", OfflineDriveSource.NormalizeSourceRoot(@"D:\Users\Old"));
+        }
+        else
+        {
+            Assert.Equal("/", OfflineDriveSource.NormalizeSourceRoot("/"));
+            Assert.Equal("/tmp/old", OfflineDriveSource.NormalizeSourceRoot("/tmp/old/"));
+        }
+    }
+
+    [Fact]
+    public void ReadRegistrySubtree_ClassesExtraRoutesToNtUserDatNotUsrClass()
+    {
+        var driveRoot = SeedSyntheticWindowsDrive("dead-ssd-reg-classes", ["Alice"]);
+        var aliceDir = Path.Combine(driveRoot, "Users", "Alice");
+        var ntUser = Path.Combine(aliceDir, "NTUSER.DAT");
+        var usrClass = Path.Combine(aliceDir, "AppData", "Local", "Microsoft", "Windows", "UsrClass.dat");
+        CreateFile(ntUser, "ntuser-placeholder");
+        CreateFile(usrClass, "usrclass-placeholder");
+
+        var hiveReader = new RecordingHiveReader();
+        var source = new OfflineDriveSource(new OfflineDriveOptions
+        {
+            SourceRoot = driveRoot,
+            RegistryHiveReader = hiveReader
+        });
+
+        _ = source.ReadRegistrySubtree(RegistryRoot.Hkcu, @"Software\ClassesExtra");
+        _ = source.ReadRegistrySubtree(RegistryRoot.Hkcu, @"Software\Classes\CLSID");
+
+        Assert.Collection(
+            hiveReader.Calls,
+            call1 =>
+            {
+                Assert.Equal(ntUser, call1.HiveFilePath);
+                Assert.Equal(@"Software\ClassesExtra", call1.SubKeyPath);
+            },
+            call2 =>
+            {
+                Assert.Equal(usrClass, call2.HiveFilePath);
+                Assert.Equal("CLSID", call2.SubKeyPath);
+            });
+    }
+
+    [Fact]
+    public async Task RescueOnlyManifests_AreSkippedOnLiveCaptureAndNeverAppliedOnRestore()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var paths = new VaultPaths(Path.Combine(_tempRoot, "vault-rescue-guard"));
+        var repo = new VaultRepository(paths);
+        await repo.InitializeAsync(ct);
+        var blobs = new BlobStore(paths);
+
+        var rescueManifest = new AdapterManifest
+        {
+            SchemaVersion = 1,
+            Id = "rescue-wifi-profiles",
+            Name = "Offline Wi-Fi Profiles",
+            Version = "1.0.0",
+            Category = AdapterCategory.Rescue,
+            SupportLevel = SupportLevel.RescueOnly,
+            PostRestoreNotes = ["Re-enter Wi-Fi passphrases manually."],
+            Items =
+            [
+                new AdapterItem
+                {
+                    Id = "wifi",
+                    Type = PrimitiveType.CustomHook,
+                    HookId = "wifi-profiles-offline",
+                    Path = "%PROGRAMDATA%/Microsoft/Wlansvc/Profiles/Interfaces"
+                }
+            ]
+        };
+
+        var driveRoot = SeedSyntheticWindowsDrive("dead-ssd-guard", ["Alice"]);
+        var offlineSource = new OfflineDriveSource(new OfflineDriveOptions { SourceRoot = driveRoot });
+        var liveSource = new SyntheticLiveSource(driveRoot);
+
+        var orchestrator = new CaptureOrchestrator(repo, blobs);
+
+        // Scan on Live source skips RescueOnly adapters cleanly
+        Assert.Empty(orchestrator.Scan(liveSource, [rescueManifest]));
+
+        // EvaluateLive on Live source skips RescueOnly adapters cleanly
+        var liveEval = await orchestrator.EvaluateLiveAsync(new CaptureRequest
+        {
+            Source = liveSource,
+            Adapters = [rescueManifest]
+        }, ct);
+        Assert.Empty(liveEval.Adapters);
+
+        // Seed a rescue snapshot that includes a captured rescue-only adapter
+        var xmlBlob = await blobs.PutAsync("<WLANProfile><name>Home</name></WLANProfile>"u8.ToArray(), isDpapiProtected: false, ct);
+        await repo.UpsertMachineAsync(offlineSource.GetMachineMetadata(), ct);
+        var snap = new SnapshotRecord
+        {
+            SnapshotId = "snap-rescue-guard-01",
+            MachineId = offlineSource.GetMachineMetadata().MachineId,
+            Kind = SnapshotKind.Rescue,
+            Label = "Rescue Test",
+            CreatedUtc = DateTimeOffset.UtcNow,
+            TotalRawBytes = xmlBlob.RawSizeBytes,
+            TotalStoredBytes = xmlBlob.CompressedSizeBytes
+        };
+
+        await repo.SaveSnapshotAsync(
+            snap,
+            [new SnapshotAdapterRecord
+            {
+                SnapshotId = snap.SnapshotId,
+                AdapterId = rescueManifest.Id,
+                AdapterVersion = "1.0.0",
+                Channel = "offline",
+                Status = AdapterCaptureStatus.Captured,
+                Checklist = rescueManifest.PostRestoreNotes
+            }],
+            [new SnapshotEntryRecord
+            {
+                SnapshotId = snap.SnapshotId,
+                AdapterId = rescueManifest.Id,
+                ItemId = "wifi",
+                LogicalPath = "{{PROGRAMDATA}}/Microsoft/Wlansvc/Profiles/Interfaces/Home.xml",
+                EntryKind = EntryKind.File,
+                RawSha256 = xmlBlob.Sha256,
+                NormalizedSha256 = xmlBlob.Sha256,
+                RawSizeBytes = xmlBlob.RawSizeBytes
+            }],
+            [],
+            [xmlBlob],
+            ct);
+
+        var planner = new RestorePlanner(repo, blobs);
+        var plan = await planner.PlanAsync(new RestorePlanRequest
+        {
+            SnapshotId = snap.SnapshotId,
+            TargetSource = liveSource,
+            Adapters = [rescueManifest]
+        }, ct);
+
+        Assert.Empty(plan.Operations);
+        Assert.Empty(plan.FileWrites);
+        var plannedAdapter = Assert.Single(plan.Adapters);
+        Assert.Equal(PlannedAdapterStatus.SkippedRescueOnly, plannedAdapter.Status);
+        Assert.Contains("Re-enter Wi-Fi passphrases manually.", plan.Checklist);
+    }
+
+    private sealed class SyntheticLiveSource(string root) : ICaptureSource
+    {
+        public SourceKind SourceKind => SourceKind.Live;
+        public MachineRecord GetMachineMetadata() => new()
+        {
+            MachineId = "live-test-01",
+            Hostname = "LIVE-PC",
+            WindowsVersion = "10.0.26300.9974",
+            Username = "Alice"
+        };
+
+        public IReadOnlyList<string> DiscoverUsers() => ["Alice"];
+        public string? ResolveKnownFolder(KnownFolderToken token, string? channel = null) => root;
+        public IReadOnlyList<KnownVolumeInfo> GetFixedVolumes() => [];
+        public bool FileExists(string path) => File.Exists(path);
+        public Stream OpenRead(string path) => File.OpenRead(path);
+        public IEnumerable<string> EnumerateFiles(string searchRoot, string includeGlob) => [];
+        public RegistryTreeSnapshot? ReadRegistrySubtree(RegistryRoot regRoot, string subKeyPath, string? msixPackageFamily = null) => null;
+        public byte[] ReadSqliteDatabaseBytes(string dbPath) => [];
+        public Task<CliExecutionResult> RunCliAsync(string executable, string args, CancellationToken ct) =>
+            Task.FromResult(new CliExecutionResult(0, string.Empty, string.Empty, SkippedOffline: false));
+        public IReadOnlyList<InstalledChannelInfo> DetectChannels(AdapterManifest manifest) => [];
+    }
+
     private string SeedSyntheticWindowsDrive(string folderName, IReadOnlyList<string> userDirs)
     {
         var driveRoot = Path.Combine(_tempRoot, folderName);

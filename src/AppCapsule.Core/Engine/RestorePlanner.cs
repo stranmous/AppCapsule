@@ -134,6 +134,26 @@ public sealed partial class RestorePlanner
                 continue;
             }
 
+            if (manifest.SupportLevel == SupportLevel.RescueOnly)
+            {
+                var rescueMsg = $"Adapter '{manifest.Id}' is rescue-only and is never auto-restored by 'capsule restore'.";
+                var rescueChecklist = manifest.PostRestoreNotes.Count > 0
+                    ? manifest.PostRestoreNotes
+                    : snapAdapter.Checklist;
+                EngineSupport.AddUniqueStrings(warnings, [rescueMsg], StringComparer.Ordinal);
+                EngineSupport.AddUniqueStrings(checklist, rescueChecklist, StringComparer.Ordinal);
+                plannedAdapters.Add(new PlannedAdapterRestore
+                {
+                    AdapterId = manifest.Id,
+                    AdapterName = manifest.Name,
+                    Status = PlannedAdapterStatus.SkippedRescueOnly,
+                    SourceChannel = snapAdapter.Channel,
+                    Warnings = [rescueMsg],
+                    Checklist = rescueChecklist
+                });
+                continue;
+            }
+
             var resolution = _channelResolver.ResolveForRestore(manifest, request.TargetSource, request.PreseedMissing);
             if (resolution.Status == ChannelResolutionStatus.RequiresPackageInstall)
             {
