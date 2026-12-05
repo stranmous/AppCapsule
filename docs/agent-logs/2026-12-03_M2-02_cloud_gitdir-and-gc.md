@@ -67,7 +67,7 @@
 
 ### Reviewer Sign-off
 
-- **Reviewer (`antigravity` | `cloud` | `user`):** `Pending`
-- **Review Date (UTC):** `Pending`
-- **Verification on Target Host:** `Pending`
-- **Sign-off Notes:** `Pending local Windows dotnet test AppCapsule.slnx verification before merge to main`
+- **Reviewer (`antigravity` | `cloud` | `user`):** `antigravity`
+- **Review Date (UTC):** `2026-12-05T23:11:30Z`
+- **Verification on Target Host:** `dotnet build AppCapsule.slnx --no-restore` (`0 Warning(s), 0 Error(s)`), `dotnet test AppCapsule.slnx` (`167 / 167` passed, `0` failed, `0` skipped), `dotnet build src/AppCapsule.Core/AppCapsule.Core.csproj -c Release -p:EnableAotAnalyzer=true --no-incremental` (`0 Warning(s), 0 Error(s)`).
+- **Sign-off Notes:** `Reconciled TASK_BOARD.md conflict cleanly; audited GitDirExporter and VaultGarbageCollector (verified sorted JSON/LF, JSONC comment stripping noted for deterministic git-dir, fail-closed gating, and pinned/FK-safe GC); approved and merged to main.`
