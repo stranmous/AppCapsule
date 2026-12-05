@@ -11,7 +11,9 @@ public sealed class BuiltInAdaptersTests
         "windows-env-path",
         "windows-scheduled-tasks",
         "ssh-fingerprint",
-        "dev-packages-inventory"
+        "dev-packages-inventory",
+        "wifi-profiles-offline",
+        "browser-bookmarks-offline"
     };
 
     private static readonly string[] ExpectedAppIds =
@@ -42,27 +44,43 @@ public sealed class BuiltInAdaptersTests
         "system-wsl"
     ];
 
+    private static readonly string[] ExpectedRescueIds =
+    [
+        "rescue-browser-bookmarks",
+        "rescue-wifi-profiles"
+    ];
+
     [Fact]
     public void BuiltInAdapters_LoadAll20Manifests_AndPassSchemaAndHookValidation()
     {
         var adaptersRoot = FindAdaptersRoot();
         var appsDir = Path.Combine(adaptersRoot, "apps");
         var systemDir = Path.Combine(adaptersRoot, "system");
+        var rescueDir = Path.Combine(adaptersRoot, "rescue");
 
         Assert.True(Directory.Exists(appsDir), $"Expected apps directory at '{appsDir}'.");
         Assert.True(Directory.Exists(systemDir), $"Expected system directory at '{systemDir}'.");
+        Assert.True(Directory.Exists(rescueDir), $"Expected rescue directory at '{rescueDir}'.");
 
         var loader = new AdapterLoader();
         var appManifests = loader.LoadAll(appsDir);
         var systemManifests = loader.LoadAll(systemDir);
+        var rescueManifests = loader.LoadAll(rescueDir);
         var allManifests = loader.LoadAll(adaptersRoot);
 
         Assert.Equal(12, appManifests.Count);
         Assert.Equal(8, systemManifests.Count);
-        Assert.Equal(20, allManifests.Count);
+        Assert.Equal(2, rescueManifests.Count);
+        Assert.Equal(22, allManifests.Count);
 
         Assert.Equal(ExpectedAppIds, appManifests.Select(static m => m.Id).OrderBy(static id => id, StringComparer.Ordinal).ToArray());
         Assert.Equal(ExpectedSystemIds, systemManifests.Select(static m => m.Id).OrderBy(static id => id, StringComparer.Ordinal).ToArray());
+        Assert.Equal(ExpectedRescueIds, rescueManifests.Select(static m => m.Id).OrderBy(static id => id, StringComparer.Ordinal).ToArray());
+        Assert.All(rescueManifests, static m =>
+        {
+            Assert.Equal(AdapterCategory.Rescue, m.Category);
+            Assert.Equal(SupportLevel.RescueOnly, m.SupportLevel);
+        });
 
         foreach (var manifest in allManifests)
         {

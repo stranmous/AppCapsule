@@ -599,7 +599,7 @@ public sealed class CliCommandTests : IDisposable
     }
 
     [Fact]
-    public void CompositionRoot_DefaultBuiltInAdapters_LoadsAndValidatesAll20Adapters()
+    public void CompositionRoot_DefaultBuiltInAdapters_LoadsAndValidatesAll22Adapters()
     {
         var vaultDir = Path.Combine(_tempRoot, "default-adapters-vault");
         using var stdOut = new StringWriter();
@@ -612,7 +612,7 @@ public sealed class CliCommandTests : IDisposable
             stdErr: stdErr);
 
         var adapters = root.LoadAndValidateAdapters();
-        Assert.Equal(20, adapters.Count);
+        Assert.Equal(22, adapters.Count);
     }
 
     [Fact]

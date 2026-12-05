@@ -1,0 +1,16 @@
+schemaVersion: 1
+id: rescue-browser-bookmarks
+name: Offline Browser Bookmarks (Rescue Only)
+version: "1.0.0"
+category: rescue
+supportLevel: rescue_only
+requiresElevation: false
+
+items:
+  - id: browser-bookmarks
+    type: custom-hook
+    hookId: browser-bookmarks-offline
+    path: "%LOCALAPPDATA%"
+
+postRestoreNotes:
+  - "Rescued Chromium Bookmarks JSON and Firefox places.sqlite/prefs.js are captured for offline recovery only and never overwrite live browser profiles during 'capsule restore'. Import them manually in your browser's Bookmark Manager."

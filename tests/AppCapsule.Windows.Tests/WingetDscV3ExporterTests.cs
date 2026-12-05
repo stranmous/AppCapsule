@@ -51,17 +51,19 @@ public sealed class WingetDscV3ExporterTests : IDisposable
     }
 
     [Fact]
-    public void WindowsHookRegistry_CreateDefault_RegistersExactSixHooks()
+    public void WindowsHookRegistry_CreateDefault_RegistersExactEightHooks()
     {
         var registry = WindowsHookRegistry.CreateDefault();
 
-        Assert.Equal(6, registry.Count);
+        Assert.Equal(8, registry.Count);
         Assert.True(registry.ContainsKey("vscode-extensions"));
         Assert.True(registry.ContainsKey("windows-fonts"));
         Assert.True(registry.ContainsKey("windows-env-path"));
         Assert.True(registry.ContainsKey("windows-scheduled-tasks"));
         Assert.True(registry.ContainsKey("ssh-fingerprint"));
         Assert.True(registry.ContainsKey("dev-packages-inventory"));
+        Assert.True(registry.ContainsKey("wifi-profiles-offline"));
+        Assert.True(registry.ContainsKey("browser-bookmarks-offline"));
     }
 
     [Fact]
