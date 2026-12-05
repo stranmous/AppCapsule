@@ -123,6 +123,7 @@ public enum PlannedAdapterStatus
     RequiresPackageInstall,
     SkippedElevated,
     SkippedNotInSnapshot,
+    SkippedRescueOnly,
     MissingManifest,
     BlockedCompatibility
 }

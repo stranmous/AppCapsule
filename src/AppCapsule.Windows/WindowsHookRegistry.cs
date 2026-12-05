@@ -10,7 +10,7 @@ namespace AppCapsule.Windows;
 public static class WindowsHookRegistry
 {
     /// <summary>
-    /// Creates the default read-only dictionary mapping all 6 supported Windows <c>hookId</c> values
+    /// Creates the default read-only dictionary mapping all 8 supported Windows <c>hookId</c> values
     /// to their <see cref="ICustomAdapterHook"/> implementations.
     /// </summary>
     public static IReadOnlyDictionary<string, ICustomAdapterHook> CreateDefault()
@@ -22,7 +22,9 @@ public static class WindowsHookRegistry
             new WindowsEnvPathHook(),
             new WindowsScheduledTasksHook(),
             new SshFingerprintHook(),
-            new DevPackagesInventoryHook()
+            new DevPackagesInventoryHook(),
+            new WifiProfilesOfflineHook(),
+            new BrowserBookmarksOfflineHook()
         ];
 
         var map = new Dictionary<string, ICustomAdapterHook>(hooks.Length, StringComparer.Ordinal);
