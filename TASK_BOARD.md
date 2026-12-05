@@ -17,7 +17,7 @@ These three tasks live inside platform-agnostic `src/AppCapsule.Core/`, `tests/A
 | Task ID | Task | Owner | File Scope | Branch | Status | Environment (Cloud / Local) |
 |---|---|---|---|---|---|---|
 | **M2-01** | Streaming `APPCAP01` `.capsule` archive encryption (`Argon2id` + `HKDF-SHA256` + 64 KiB `AES-256-GCM`) & pack/unpack engine | `cloud` | `src/AppCapsule.Core/Vault/Archive/**`, `tests/AppCapsule.Core.Tests/Vault/ArchiveTests.cs`, `Directory.Packages.props`, `src/AppCapsule.Core/AppCapsule.Core.csproj` | `cloud/M2-01-archive-crypto` | `Done` | `Cloud` |
-| **M2-02** | `--format git-dir` deterministic exporter & `capsule gc` retention/ref-count cleanup engine | `unassigned` | `src/AppCapsule.Core/Engine/GitDirExporter.cs`, `src/AppCapsule.Core/Vault/VaultGarbageCollector.cs`, `tests/AppCapsule.Core.Tests/Vault/GcAndExportTests.cs` | `cloud/M2-02-gitdir-and-gc` | `Ready (Cloud)` | `Cloud` |
+| **M2-02** | `--format git-dir` deterministic exporter & `capsule gc` retention/ref-count cleanup engine | `cloud` | `src/AppCapsule.Core/Engine/GitDirExporter.cs`, `src/AppCapsule.Core/Vault/VaultGarbageCollector.cs`, `tests/AppCapsule.Core.Tests/Vault/GcAndExportTests.cs` | `cloud/M2-02-gitdir-and-gc` | `Done` | `Cloud` |
 | **M2-03** | Wedge B `OfflineDriveSource` core REGF replay (`--original-system-drive`, `{{FOREIGN_VOLUME:<Letter>}}`), `adapters/rescue/**`, & `rescue-report` HTML/JSON generator | `unassigned` | `src/AppCapsule.Core/Sources/OfflineDriveSource.cs`, `src/AppCapsule.Core/Engine/RescueReportGenerator.cs`, `adapters/rescue/**`, `tests/AppCapsule.Core.Tests/Sources/OfflineDriveSourceTests.cs` | `cloud/M2-03-offline-rescue-core` | `Ready (Cloud)` | `Cloud` |
 
 ---
