@@ -73,7 +73,7 @@
 
 ### Reviewer Sign-off
 
-- **Reviewer (`antigravity` | `cloud` | `user`):** `Pending`
-- **Review Date (UTC):** `Pending`
-- **Verification on Target Host:** `Pending`
-- **Sign-off Notes:** `Pending local Windows dotnet test AppCapsule.slnx verification before merge to main`
+- **Reviewer (`antigravity` | `cloud` | `user`):** `antigravity`
+- **Review Date (UTC):** `2026-12-05T23:10:00Z`
+- **Verification on Target Host:** `dotnet restore AppCapsule.slnx`, `dotnet build AppCapsule.slnx --no-restore` (`0 Warning(s), 0 Error(s)`), `dotnet test AppCapsule.slnx` (`164 / 164` passed, `0` failed, `0` skipped), `dotnet build src/AppCapsule.Core/AppCapsule.Core.csproj -c Release -p:EnableAotAnalyzer=true --no-incremental` (`0 Warning(s), 0 Error(s)`), and `dotnet publish src/AppCapsule.Cli/AppCapsule.Cli.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -o artifacts/publish-m2-check` (exit `0`, verifying `Isopoh.Cryptography.Argon2` `2.0.0` single-file bundling).
+- **Sign-off Notes:** `Applied 3 audit fixes in CapsuleArchiveService.cs (zeroed decrypted ZIP MemoryStream via ZeroMemoryStream, nulled missing foreign ProfileId/ParentSnapshotId on cross-machine import to satisfy SQLite FKs, and hardened StoreProtectedBlobAsync overwrite check when an existing blob is not DPAPI-protected) plus regression test in ArchiveTests.cs; approved and merged to main.`

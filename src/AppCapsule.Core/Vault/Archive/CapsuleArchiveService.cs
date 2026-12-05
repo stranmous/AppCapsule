@@ -215,9 +215,16 @@ public sealed class CapsuleArchiveService
         var (zipStream, isEncrypted) = await OpenDecryptedZipStreamAsync(archivePath, credentials, ct).ConfigureAwait(false);
         await using (zipStream)
         {
-            using var zip = new ZipArchive(zipStream, ZipArchiveMode.Read, leaveOpen: true);
-            var manifest = await ReadManifestFromZipAsync(zip, ct).ConfigureAwait(false);
-            return (manifest, isEncrypted);
+            try
+            {
+                using var zip = new ZipArchive(zipStream, ZipArchiveMode.Read, leaveOpen: true);
+                var manifest = await ReadManifestFromZipAsync(zip, ct).ConfigureAwait(false);
+                return (manifest, isEncrypted);
+            }
+            finally
+            {
+                ZeroMemoryStream(zipStream);
+            }
         }
     }
 
@@ -241,112 +248,139 @@ public sealed class CapsuleArchiveService
         var (zipStream, isEncrypted) = await OpenDecryptedZipStreamAsync(archivePath, credentials, ct).ConfigureAwait(false);
         await using (zipStream)
         {
-            using var zip = new ZipArchive(zipStream, ZipArchiveMode.Read, leaveOpen: true);
-            var manifest = await ReadManifestFromZipAsync(zip, ct).ConfigureAwait(false);
-
-            var hasPrivateKeys = manifest.IncludesPrivateKeys || manifest.Entries.Any(static e => e.IsPrivateKey);
-            if (hasPrivateKeys && !isEncrypted)
+            try
             {
-                throw new CapsuleArchiveSecurityException(
-                    "Refusing to import private keys from an unencrypted .capsule archive.");
-            }
+                using var zip = new ZipArchive(zipStream, ZipArchiveMode.Read, leaveOpen: true);
+                var manifest = await ReadManifestFromZipAsync(zip, ct).ConfigureAwait(false);
 
-            if (hasPrivateKeys && blobProtector is null)
-            {
-                throw new CapsuleArchiveSecurityException(
-                    "An IVaultBlobProtector is required to re-wrap private key blobs into the vault on import.");
-            }
-
-            var importedBlobs = new List<BlobRecord>(manifest.Entries.Count);
-            var importedEntries = new List<SnapshotEntryRecord>(manifest.Entries.Count);
-            var importedPrivateKeyCount = 0;
-
-            foreach (var manifestEntry in manifest.Entries)
-            {
-                ct.ThrowIfCancellationRequested();
-
-                var expectedSha = VaultValueCodec.NormalizeAndValidateSha256(manifestEntry.RawSha256);
-                var zipEntry = zip.GetEntry(manifestEntry.ArchivePath)
-                    ?? throw new InvalidDataException(
-                        $"Capsule archive is missing payload entry '{manifestEntry.ArchivePath}' declared in manifest.");
-
-                byte[] payloadBytes;
-                await using (var entryStream = zipEntry.Open())
-                using (var ms = new MemoryStream())
+                var hasPrivateKeys = manifest.IncludesPrivateKeys || manifest.Entries.Any(static e => e.IsPrivateKey);
+                if (hasPrivateKeys && !isEncrypted)
                 {
-                    await entryStream.CopyToAsync(ms, ct).ConfigureAwait(false);
-                    payloadBytes = ms.ToArray();
+                    throw new CapsuleArchiveSecurityException(
+                        "Refusing to import private keys from an unencrypted .capsule archive.");
                 }
 
-                try
+                if (hasPrivateKeys && blobProtector is null)
                 {
-                    var actualSha = Convert.ToHexStringLower(SHA256.HashData(payloadBytes));
-                    if (!string.Equals(actualSha, expectedSha, StringComparison.Ordinal))
-                    {
-                        throw new InvalidDataException(
-                            $"Payload integrity failure for '{manifestEntry.ArchivePath}': expected SHA-256 '{expectedSha}', actual '{actualSha}'.");
-                    }
-
-                    BlobRecord storedBlob;
-                    if (manifestEntry.IsPrivateKey)
-                    {
-                        var protectedBytes = blobProtector!.Protect(payloadBytes);
-                        storedBlob = await StoreProtectedBlobAsync(blobStore, expectedSha, payloadBytes.Length, protectedBytes, ct)
-                            .ConfigureAwait(false);
-                        importedPrivateKeyCount++;
-                    }
-                    else
-                    {
-                        storedBlob = await blobStore.PutAsync(payloadBytes, isDpapiProtected: false, ct)
-                            .ConfigureAwait(false);
-                    }
-
-                    importedBlobs.Add(storedBlob);
-                    importedEntries.Add(new SnapshotEntryRecord
-                    {
-                        SnapshotId = manifest.Snapshot.SnapshotId,
-                        AdapterId = manifestEntry.AdapterId,
-                        ItemId = manifestEntry.ItemId,
-                        LogicalPath = manifestEntry.LogicalPath,
-                        EntryKind = manifestEntry.EntryKind,
-                        RawSha256 = expectedSha,
-                        NormalizedSha256 = VaultValueCodec.NormalizeAndValidateSha256(manifestEntry.NormalizedSha256),
-                        RawSizeBytes = payloadBytes.Length,
-                        ContainsSecretsScrubbed = manifestEntry.ContainsSecretsScrubbed,
-                        ModifiedUtc = manifestEntry.ModifiedUtc
-                    });
+                    throw new CapsuleArchiveSecurityException(
+                        "An IVaultBlobProtector is required to re-wrap private key blobs into the vault on import.");
                 }
-                finally
+
+                var importedBlobs = new List<BlobRecord>(manifest.Entries.Count);
+                var importedEntries = new List<SnapshotEntryRecord>(manifest.Entries.Count);
+                var importedPrivateKeyCount = 0;
+
+                foreach (var manifestEntry in manifest.Entries)
                 {
-                    if (manifestEntry.IsPrivateKey)
+                    ct.ThrowIfCancellationRequested();
+
+                    var expectedSha = VaultValueCodec.NormalizeAndValidateSha256(manifestEntry.RawSha256);
+                    var zipEntry = zip.GetEntry(manifestEntry.ArchivePath)
+                        ?? throw new InvalidDataException(
+                            $"Capsule archive is missing payload entry '{manifestEntry.ArchivePath}' declared in manifest.");
+
+                    byte[] payloadBytes;
+                    await using (var entryStream = zipEntry.Open())
+                    using (var ms = new MemoryStream())
                     {
-                        CryptographicOperations.ZeroMemory(payloadBytes);
+                        await entryStream.CopyToAsync(ms, ct).ConfigureAwait(false);
+                        payloadBytes = ms.ToArray();
+                    }
+
+                    try
+                    {
+                        var actualSha = Convert.ToHexStringLower(SHA256.HashData(payloadBytes));
+                        if (!string.Equals(actualSha, expectedSha, StringComparison.Ordinal))
+                        {
+                            throw new InvalidDataException(
+                                $"Payload integrity failure for '{manifestEntry.ArchivePath}': expected SHA-256 '{expectedSha}', actual '{actualSha}'.");
+                        }
+
+                        BlobRecord storedBlob;
+                        if (manifestEntry.IsPrivateKey)
+                        {
+                            var existingMeta = await repository.GetBlobMetadataAsync(expectedSha, ct).ConfigureAwait(false);
+                            var existingIsProtected = existingMeta is { IsDpapiProtected: true };
+                            var protectedBytes = blobProtector!.Protect(payloadBytes);
+                            storedBlob = await StoreProtectedBlobAsync(
+                                blobStore,
+                                expectedSha,
+                                payloadBytes.Length,
+                                protectedBytes,
+                                existingIsProtected,
+                                ct).ConfigureAwait(false);
+                            importedPrivateKeyCount++;
+                        }
+                        else
+                        {
+                            storedBlob = await blobStore.PutAsync(payloadBytes, isDpapiProtected: false, ct)
+                                .ConfigureAwait(false);
+                        }
+
+                        importedBlobs.Add(storedBlob);
+                        importedEntries.Add(new SnapshotEntryRecord
+                        {
+                            SnapshotId = manifest.Snapshot.SnapshotId,
+                            AdapterId = manifestEntry.AdapterId,
+                            ItemId = manifestEntry.ItemId,
+                            LogicalPath = manifestEntry.LogicalPath,
+                            EntryKind = manifestEntry.EntryKind,
+                            RawSha256 = expectedSha,
+                            NormalizedSha256 = VaultValueCodec.NormalizeAndValidateSha256(manifestEntry.NormalizedSha256),
+                            RawSizeBytes = payloadBytes.Length,
+                            ContainsSecretsScrubbed = manifestEntry.ContainsSecretsScrubbed,
+                            ModifiedUtc = manifestEntry.ModifiedUtc
+                        });
+                    }
+                    finally
+                    {
+                        if (manifestEntry.IsPrivateKey)
+                        {
+                            CryptographicOperations.ZeroMemory(payloadBytes);
+                        }
                     }
                 }
+
+                if (manifest.Machine is not null)
+                {
+                    await repository.UpsertMachineAsync(manifest.Machine, ct).ConfigureAwait(false);
+                }
+
+                string? resolvedParentId = null;
+                if (!string.IsNullOrWhiteSpace(manifest.Snapshot.ParentSnapshotId) &&
+                    await repository.GetSnapshotAsync(manifest.Snapshot.ParentSnapshotId, ct).ConfigureAwait(false) is not null)
+                {
+                    resolvedParentId = manifest.Snapshot.ParentSnapshotId;
+                }
+
+                var snapshotToSave = manifest.Snapshot with
+                {
+                    ProfileId = null, // Profiles are vault-local and not bundled in CapsuleManifest
+                    ParentSnapshotId = resolvedParentId
+                };
+
+                await repository.SaveSnapshotAsync(
+                    snapshotToSave,
+                    manifest.Adapters,
+                    importedEntries,
+                    manifest.Volumes,
+                    importedBlobs,
+                    ct).ConfigureAwait(false);
+
+                return new CapsuleImportResult
+                {
+                    ArchivePath = archivePath,
+                    SnapshotId = snapshotToSave.SnapshotId,
+                    IsEncrypted = isEncrypted,
+                    ImportedEntryCount = importedEntries.Count,
+                    ImportedPrivateKeyCount = importedPrivateKeyCount,
+                    Manifest = manifest
+                };
             }
-
-            if (manifest.Machine is not null)
+            finally
             {
-                await repository.UpsertMachineAsync(manifest.Machine, ct).ConfigureAwait(false);
+                ZeroMemoryStream(zipStream);
             }
-
-            await repository.SaveSnapshotAsync(
-                manifest.Snapshot,
-                manifest.Adapters,
-                importedEntries,
-                manifest.Volumes,
-                importedBlobs,
-                ct).ConfigureAwait(false);
-
-            return new CapsuleImportResult
-            {
-                ArchivePath = archivePath,
-                SnapshotId = manifest.Snapshot.SnapshotId,
-                IsEncrypted = isEncrypted,
-                ImportedEntryCount = importedEntries.Count,
-                ImportedPrivateKeyCount = importedPrivateKeyCount,
-                Manifest = manifest
-            };
         }
     }
 
@@ -577,6 +611,7 @@ public sealed class CapsuleArchiveService
         string plaintextSha256,
         long plaintextSizeBytes,
         byte[] protectedBytes,
+        bool existingIsProtected,
         CancellationToken ct)
     {
         var blobPath = blobStore.GetBlobPath(plaintextSha256);
@@ -584,7 +619,7 @@ public sealed class CapsuleArchiveService
         Directory.CreateDirectory(blobDir);
 
         long compressedSize;
-        if (File.Exists(blobPath))
+        if (existingIsProtected && File.Exists(blobPath))
         {
             compressedSize = new FileInfo(blobPath).Length;
         }
@@ -600,15 +635,7 @@ public sealed class CapsuleArchiveService
                 }
 
                 compressedSize = new FileInfo(tempPath).Length;
-                try
-                {
-                    File.Move(tempPath, blobPath, overwrite: false);
-                }
-                catch (IOException) when (File.Exists(blobPath))
-                {
-                    TryDeleteFile(tempPath);
-                    compressedSize = new FileInfo(blobPath).Length;
-                }
+                File.Move(tempPath, blobPath, overwrite: true);
             }
             catch
             {
@@ -627,6 +654,14 @@ public sealed class CapsuleArchiveService
             RefCount = 1,
             CreatedUtc = DateTimeOffset.UtcNow
         };
+    }
+
+    private static void ZeroMemoryStream(Stream stream)
+    {
+        if (stream is MemoryStream ms && ms.TryGetBuffer(out var seg) && seg.Array is not null)
+        {
+            CryptographicOperations.ZeroMemory(seg.Array.AsSpan(seg.Offset, seg.Count));
+        }
     }
 
     private static async Task<byte[]> ReadProtectedBlobBytesAsync(

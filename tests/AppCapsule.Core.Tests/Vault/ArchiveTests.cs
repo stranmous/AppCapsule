@@ -367,6 +367,125 @@ public sealed class ArchiveTests : IDisposable
             service.ImportToVaultAsync(archivePath, targetRepo, targetBlobs, ct: ct));
     }
 
+    [Fact]
+    public async Task ImportToVault_SnapshotWithForeignProfileAndParentIds_ImportsCleanlyIntoFreshVault()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var (sourceRepo, sourceBlobs) = await CreateEmptyVaultAsync("src-fk", ct);
+
+        var machine = new MachineRecord
+        {
+            MachineId = "machine-fk-01",
+            Hostname = "WORKSTATION-FK",
+            WindowsVersion = "10.0.26300.9974",
+            Username = "alice",
+            IsOfflineSource = false,
+            FirstSeenUtc = DateTimeOffset.UtcNow
+        };
+        await sourceRepo.UpsertMachineAsync(machine, ct);
+
+        var profile = new ProfileRecord
+        {
+            ProfileId = "profile-fk-01",
+            Name = "Workstation Profile",
+            Description = "Foreign profile",
+            CreatedUtc = DateTimeOffset.UtcNow,
+            UpdatedUtc = DateTimeOffset.UtcNow
+        };
+        await sourceRepo.UpsertProfileAsync(profile, ["vscode"], ct);
+
+        var payloadBlob = await sourceBlobs.PutAsync(Encoding.UTF8.GetBytes("{\"fontSize\":15}\n"), isDpapiProtected: false, ct);
+
+        var parentSnapshot = new SnapshotRecord
+        {
+            SnapshotId = "snap-parent-01",
+            ProfileId = profile.ProfileId,
+            MachineId = machine.MachineId,
+            Kind = SnapshotKind.Manual,
+            Label = "Parent",
+            Pinned = false,
+            CreatedUtc = DateTimeOffset.UtcNow.AddMinutes(-5),
+            TotalRawBytes = payloadBlob.RawSizeBytes,
+            TotalStoredBytes = payloadBlob.CompressedSizeBytes
+        };
+
+        var parentEntry = new SnapshotEntryRecord
+        {
+            SnapshotId = parentSnapshot.SnapshotId,
+            AdapterId = "vscode",
+            ItemId = "settings",
+            LogicalPath = "{{APPDATA}}/Code/User/settings.json",
+            EntryKind = EntryKind.File,
+            RawSha256 = payloadBlob.Sha256,
+            NormalizedSha256 = payloadBlob.Sha256,
+            RawSizeBytes = payloadBlob.RawSizeBytes
+        };
+
+        await sourceRepo.SaveSnapshotAsync(
+            parentSnapshot,
+            [new SnapshotAdapterRecord
+            {
+                SnapshotId = parentSnapshot.SnapshotId,
+                AdapterId = "vscode",
+                AdapterVersion = "1.0.0",
+                Channel = "win32",
+                Status = AdapterCaptureStatus.Captured
+            }],
+            [parentEntry],
+            [],
+            [payloadBlob],
+            ct);
+
+        var childSnapshot = new SnapshotRecord
+        {
+            SnapshotId = "snap-child-02",
+            ProfileId = profile.ProfileId,
+            MachineId = machine.MachineId,
+            Kind = SnapshotKind.Manual,
+            Label = "Child",
+            Pinned = false,
+            ParentSnapshotId = parentSnapshot.SnapshotId,
+            CreatedUtc = DateTimeOffset.UtcNow,
+            TotalRawBytes = payloadBlob.RawSizeBytes,
+            TotalStoredBytes = payloadBlob.CompressedSizeBytes
+        };
+
+        var childEntry = parentEntry with { SnapshotId = childSnapshot.SnapshotId };
+
+        await sourceRepo.SaveSnapshotAsync(
+            childSnapshot,
+            [new SnapshotAdapterRecord
+            {
+                SnapshotId = childSnapshot.SnapshotId,
+                AdapterId = "vscode",
+                AdapterVersion = "1.0.0",
+                Channel = "win32",
+                Status = AdapterCaptureStatus.Captured
+            }],
+            [childEntry],
+            [],
+            [payloadBlob],
+            ct);
+
+        var childBundle = await sourceRepo.GetSnapshotAsync(childSnapshot.SnapshotId, ct);
+        Assert.NotNull(childBundle);
+
+        var service = new CapsuleArchiveService();
+        var archivePath = Path.Combine(_tempRoot, "foreign-fk.capsule");
+        await service.ExportAsync(childBundle, sourceRepo, sourceBlobs, archivePath, options: null, ct);
+
+        var (targetRepo, targetBlobs) = await CreateEmptyVaultAsync("dst-fk", ct);
+        var importResult = await service.ImportToVaultAsync(archivePath, targetRepo, targetBlobs, ct: ct);
+
+        Assert.Equal(childSnapshot.SnapshotId, importResult.SnapshotId);
+        Assert.Equal(1, importResult.ImportedEntryCount);
+
+        var importedBundle = await targetRepo.GetSnapshotAsync(childSnapshot.SnapshotId, ct);
+        Assert.NotNull(importedBundle);
+        Assert.Null(importedBundle.Snapshot.ProfileId);
+        Assert.Null(importedBundle.Snapshot.ParentSnapshotId);
+    }
+
     private async Task<(VaultRepository Repo, BlobStore Blobs)> CreateEmptyVaultAsync(string name, CancellationToken ct)
     {
         var paths = new VaultPaths(Path.Combine(_tempRoot, name));
