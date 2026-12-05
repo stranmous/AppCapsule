@@ -51,7 +51,7 @@
 
 ### Reviewer Sign-off
 
-- **Reviewer (`antigravity` | `cloud` | `user`):** `Pending`
-- **Review Date (UTC):** `Pending`
-- **Verification on Target Host:** `Pending`
-- **Sign-off Notes:** `Pending local Windows dotnet test AppCapsule.slnx verification before merge to main`
+- **Reviewer (`antigravity` | `cloud` | `user`):** `antigravity`
+- **Review Date (UTC):** `2026-12-05T23:08:00Z`
+- **Verification on Target Host:** `dotnet restore AppCapsule.slnx`, `dotnet build AppCapsule.slnx --no-restore` (`0 Warning(s), 0 Error(s)`), `dotnet test AppCapsule.slnx` (`152 / 152` passed: `109` Core + `43` Windows, `0` failed, `0` skipped), `dotnet build src/AppCapsule.Core/AppCapsule.Core.csproj -c Release -p:EnableAotAnalyzer=true --no-incremental` (`0 Warning(s), 0 Error(s)`).
+- **Sign-off Notes:** `Verified zero leading '/' or '\\' paths across adapters/**/*.yaml via Select-String; approved and merged to main.`
