@@ -612,7 +612,7 @@ public sealed class CliCommandTests : IDisposable
             stdErr: stdErr);
 
         var adapters = root.LoadAndValidateAdapters();
-        Assert.Equal(22, adapters.Count);
+        Assert.Equal(30, adapters.Count);
     }
 
     [Fact]

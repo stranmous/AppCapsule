@@ -67,7 +67,7 @@
 
 ### Reviewer Sign-off
 
-- **Reviewer (`antigravity` | `cloud` | `user`):** `Pending`
-- **Review Date (UTC):** `Pending`
-- **Verification on Target Host:** `Pending`
-- **Sign-off Notes:** `Pending local Windows dotnet test AppCapsule.slnx verification before merge to main`
+- **Reviewer (`antigravity` | `cloud` | `user`):** `antigravity`
+- **Review Date (UTC):** `2026-12-06T15:54:00Z`
+- **Verification on Target Host:** `Passed` — Audited all 8 new YAML app manifests (`cursor`, `windsurf`, `starship`, `oh-my-posh`, `autohotkey`, `flow-launcher`, `alacritty`, `wezterm`), updated Windows built-in adapter count assertions (`22 -> 30`, `12 -> 20` apps) in `WindowsHookRegistryAdapterSyncTests.cs` and `CliCommandTests.cs`, and verified full Windows `AppCapsule.slnx` suite + Core Release AOT.
+- **Sign-off Notes:** `All 30 built-in manifests validate cleanly against WindowsHookRegistry and AdapterValidator with strict secret/cache exclusions. Approved and merged to main.`
