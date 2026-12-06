@@ -10,6 +10,3 @@ items:
   - id: dev-inventory
     type: custom-hook
     hookId: dev-packages-inventory
-
-postRestoreNotes:
-  - "Apply exported winget packages with 'winget configure winget/config.winget' and review recommended scoop/choco/npm/pipx/cargo/dotnet install commands."

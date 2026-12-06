@@ -404,7 +404,7 @@ internal static class ConsoleRenderers
             $"{unchangedCount} unchanged.");
     }
 
-    public static void RenderRestorePreview(IAnsiConsole console, RestorePlan plan)
+    public static void RenderRestorePreview(IAnsiConsole console, RestorePlan plan, bool compactForApply = false)
     {
         console.MarkupLine($"Restore Preview for snapshot [bold]{Markup.Escape(plan.SourceSnapshotId)}[/]");
 
@@ -473,7 +473,7 @@ internal static class ConsoleRenderers
             RenderBulletSection(console, "Compatibility Checks", issueLines, "yellow");
         }
 
-        if (plan.DetectedLocks.Count > 0)
+        if (!compactForApply && plan.DetectedLocks.Count > 0)
         {
             RenderLocksTable(console, plan.DetectedLocks);
         }
@@ -481,8 +481,11 @@ internal static class ConsoleRenderers
         RenderBulletSection(console, "Missing Referenced Paths", plan.MissingReferencedPaths, "yellow");
         RenderBulletSection(console, "Recommended Commands", plan.RecommendedCommands, "cyan");
         RenderBulletSection(console, "Validation Errors", plan.ValidationErrors, "red");
-        RenderBulletSection(console, "Warnings", plan.Warnings, "yellow");
-        RenderBulletSection(console, "Post-Restore Checklist", plan.Checklist, "cyan");
+        if (!compactForApply)
+        {
+            RenderBulletSection(console, "Warnings", plan.Warnings, "yellow");
+            RenderBulletSection(console, "Post-Restore Checklist", plan.Checklist, "cyan");
+        }
     }
 
     public static void RenderRestoreExecutionResult(

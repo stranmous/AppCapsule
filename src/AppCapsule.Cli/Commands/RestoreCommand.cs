@@ -195,7 +195,7 @@ internal static class RestoreCommand
                         },
                         token).ConfigureAwait(false);
 
-                    ConsoleRenderers.RenderRestorePreview(root.Console, plan);
+                    ConsoleRenderers.RenderRestorePreview(root.Console, plan, compactForApply: yes && !dryRun);
 
                     if (dryRun)
                     {

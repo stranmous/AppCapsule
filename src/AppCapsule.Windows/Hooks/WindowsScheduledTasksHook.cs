@@ -84,7 +84,7 @@ public sealed class WindowsScheduledTasksHook : ICustomAdapterHook
                 ct.ThrowIfCancellationRequested();
 
                 var taskUri = ExtractTaskUri(taskElement);
-                if (string.IsNullOrWhiteSpace(taskUri) || IsBuiltInMicrosoftTask(taskUri))
+                if (string.IsNullOrWhiteSpace(taskUri) || IsExcludedSystemOrVendorUpdaterTask(taskUri))
                 {
                     continue;
                 }
@@ -305,10 +305,49 @@ public sealed class WindowsScheduledTasksHook : ICustomAdapterHook
         return string.IsNullOrWhiteSpace(uri) ? null : uri.Trim();
     }
 
-    private static bool IsBuiltInMicrosoftTask(string taskUri)
+    private static readonly string[] ExcludedVendorUpdaterTokens =
+    [
+        @"GoogleSystem\",
+        "GoogleUpdate",
+        "MicrosoftEdgeUpdate",
+        "OneDrive",
+        "Adobe",
+        "BraveSoftwareUpdate",
+        @"Mozilla\",
+        "MozillaBackground",
+        "Opera",
+        "DropboxUpdate",
+        "NvTm",
+        "NvProfileUpdater",
+        "NvDriverUpdate",
+        "NvNode",
+        "Nvidia",
+        @"Intel\",
+        "AMD",
+        "ZoomUpdate",
+        "CCleaner",
+        "Wondershare",
+        "S-1-5-"
+    ];
+
+    internal static bool IsExcludedSystemOrVendorUpdaterTask(string taskUri)
     {
-        var normalized = taskUri.TrimStart('\\');
-        return normalized.StartsWith(@"Microsoft\", StringComparison.OrdinalIgnoreCase);
+        var normalized = taskUri.Trim().TrimStart('\\');
+        if (normalized.Length == 0 ||
+            normalized.StartsWith(@"Microsoft\", StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
+        foreach (var token in ExcludedVendorUpdaterTokens)
+        {
+            if (normalized.Contains(token, StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private static IEnumerable<string> ParseTaskNamesFromCsv(string csvOutput)
