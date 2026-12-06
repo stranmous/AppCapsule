@@ -17,8 +17,7 @@ These tasks live inside cross-platform `net10.0` projects with **zero overlap** 
 
 | Task ID | Task | Owner | File Scope | Branch | Status | Environment (Cloud / Local) |
 |---|---|---|---|---|---|---|
-| **M3-02A** | Windows Sandbox (`.wsb`) core planner, `verify.ps1` renderer, `sandbox-report.json` schema/parser & semantic assertion helpers (platform-agnostic `net10.0` AOT-clean) | `cloud` | `src/AppCapsule.Core/Sandbox/**`, `tests/AppCapsule.Core.Tests/Sandbox/**` | `cloud/M3-02A-sandbox-core` | `Ready (Cloud)` | `Cloud` |
-| **M4-01A** | Avalonia Desktop MVVM core & cross-platform UI shell (`AppCapsule.Desktop` 5 views + ViewModels bound to Core interfaces; Windows tray/UAC/scheduler left as DI seams) | `unassigned` | `src/AppCapsule.Desktop/**`, `tests/AppCapsule.Desktop.Tests/**` | `cloud/M4-01A-desktop-mvvm` | `Planned (Cloud — after M3-02A)` | `Cloud` |
+| **M4-01A** | Avalonia Desktop MVVM core & cross-platform UI shell (`AppCapsule.Desktop` 5 views + ViewModels bound to Core interfaces; Windows tray/UAC/scheduler left as DI seams) | `cloud` | `src/AppCapsule.Desktop/**`, `tests/AppCapsule.Desktop.Tests/**` | `cloud/M4-01A-desktop-mvvm` | `Ready (Cloud)` | `Cloud` |
 
 ---
 
@@ -27,7 +26,7 @@ These tasks live inside cross-platform `net10.0` projects with **zero overlap** 
 | Task ID | Task | Owner | File Scope | Branch | Status | Environment (Cloud / Local) |
 |---|---|---|---|---|---|---|
 | **M1P-01** | Milestone 1 CLI UX & noise polish (conditional `system-dev-packages` note, deduplicate `Post-Restore Checklist:` / lock table on `--yes`, vendor updater filter in `system-startup-tasks`, PowerShell version probe) | `unassigned` | `src/AppCapsule.Cli/Commands/RestoreCommand.cs`, `src/AppCapsule.Cli/Rendering/**`, `src/AppCapsule.Windows/Hooks/WindowsScheduledTasksHook.cs`, `src/AppCapsule.Windows/LiveWindowsSource.cs`, `tests/AppCapsule.Windows.Tests/**` | `antigravity/M1P-01-cli-ux-polish` | `Ready (Local)` | `Local` |
-| **M3-02B** | `WindowsSandboxRunner` process launcher (`WindowsSandbox.exe` / edition check, temp staging/keyfile cleanup), `capsule verify-sandbox` CLI & `AppCapsule.Sandbox.Tests` wired into `M3-02A` | `unassigned` | `src/AppCapsule.Windows/Sandbox/**`, `src/AppCapsule.Cli/Commands/VerifySandboxCommand.cs`, `tests/AppCapsule.Sandbox.Tests/**` | `antigravity/M3-02B-wsb-runner` | `Planned (Local — after M3-02A)` | `Local` |
+| **M3-02B** | `WindowsSandboxRunner` process launcher (`WindowsSandbox.exe` / edition check, temp staging/keyfile cleanup), `capsule verify-sandbox` CLI & `AppCapsule.Sandbox.Tests` wired into `M3-02A` | `antigravity` | `src/AppCapsule.Windows/Sandbox/**`, `src/AppCapsule.Cli/Commands/VerifySandboxCommand.cs`, `tests/AppCapsule.Windows.Tests/Sandbox/**`, `tests/AppCapsule.Windows.Tests/Cli/**` | `antigravity/M3-02B-wsb-runner` | `Ready (Local)` | `Local` |
 | **M4-01B** | Windows Desktop integration (system tray drift monitor, UAC `--elevated-worker` handoff, `capsule schedule` Task Scheduler integration, Windows release packaging & `README.md`) | `unassigned` | `src/AppCapsule.Windows/Scheduling/**`, `src/AppCapsule.Cli/Commands/ScheduleCommand.cs`, `src/AppCapsule.Desktop/Platform/Windows/**`, `README.md` | `antigravity/M4-01B-desktop-windows` | `Planned (Local — after M4-01A)` | `Local` |
 
 ---
@@ -43,4 +42,5 @@ These tasks live inside cross-platform `net10.0` projects with **zero overlap** 
 | **M3-01A** | Platform-agnostic "Learn App" noise filter, secret scanner integration & YAML draft synthesizer (`src/AppCapsule.Core/Learn/**`) | `cloud` | PR #5 (`cloud/M3-01A-learn-core`) | `Done` | `Cloud` |
 | **M2-04** | Windows DPAPI `CurrentUser` at-rest protection, managed REGF + `SeBackupPrivilege` rescue, Milestone 2 CLI wiring & offline publish verification | `antigravity` | PR #6 (`antigravity/M2-04-dpapi-sebackup-cli`) | `Done` | `Local` |
 | **M3-00** | `GEMINI.md` parallel delegation workflow & `TASK_BOARD.md` Cloud splits | `antigravity` | PR #7 (`antigravity/M3-00-gemini-md-and-cloud-splits`) | `Done` | `Local` |
-| **M3-01** | Dual-mode "Learn App" Windows recorder (FSW + `HKCU\Software` diff, `TraceEvent` Kernel ETW), authenticated `--elevated-worker` named-pipe IPC, and `capsule learn` CLI | `antigravity` | `antigravity/M3-01-learn-etw-ipc` | `Done` | `Local` |
+| **M3-01** | Dual-mode "Learn App" Windows recorder (FSW + `HKCU\Software` diff, `TraceEvent` Kernel ETW), authenticated `--elevated-worker` named-pipe IPC, and `capsule learn` CLI | `antigravity` | PR #9 (`antigravity/M3-01-learn-etw-ipc`) | `Done` | `Local` |
+| **M3-02A** | Windows Sandbox (`.wsb`) core planner, `verify.ps1` renderer, `sandbox-report.json` serializer/validator & secret policy (`src/AppCapsule.Core/Sandbox/**`) | `cloud` | PR #8 (`cloud/M3-02A-sandbox-core`) | `Done` | `Cloud` |
