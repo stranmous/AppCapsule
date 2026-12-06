@@ -13,11 +13,11 @@ Active coordination board for **AppCapsule** Milestones 2–4 and Milestone 1 po
 
 ## Ready for Headless Cloud Agent (`cloud`) Immediately
 
-These tasks live inside cross-platform `net10.0` projects with **zero overlap** against active local Windows tasks:
+These tasks live inside cross-platform `net10.0` projects or documentation with **zero overlap** against active local Windows tasks:
 
 | Task ID | Task | Owner | File Scope | Branch | Status | Environment (Cloud / Local) |
 |---|---|---|---|---|---|---|
-| **M4-01A** | Avalonia Desktop MVVM core & cross-platform UI shell (`AppCapsule.Desktop` 5 views + ViewModels bound to Core interfaces; Windows tray/UAC/scheduler left as DI seams) | `cloud` | `src/AppCapsule.Desktop/**`, `tests/AppCapsule.Desktop.Tests/**` | `cloud/M4-01A-desktop-mvvm` | `Ready (Cloud)` | `Cloud` |
+| **M4-02A** | Portfolio `README.md`, `docs/README.md`, and `docs/architecture.md` alignment across M1–M4 (accurate 13-command CLI reference, 22-adapter inventory, Wedge A/B rescue, Sandbox & Desktop overview) | `cloud` | `README.md`, `docs/README.md`, `docs/architecture.md` | `cloud/M4-02A-portfolio-docs` | `Ready (Cloud)` | `Cloud` |
 
 ---
 
@@ -25,7 +25,7 @@ These tasks live inside cross-platform `net10.0` projects with **zero overlap** 
 
 | Task ID | Task | Owner | File Scope | Branch | Status | Environment (Cloud / Local) |
 |---|---|---|---|---|---|---|
-| **M4-01B** | Windows Desktop integration (system tray drift monitor, UAC `--elevated-worker` handoff, `capsule schedule` Task Scheduler integration, Windows release packaging & `README.md`) | `unassigned` | `src/AppCapsule.Windows/Scheduling/**`, `src/AppCapsule.Cli/Commands/ScheduleCommand.cs`, `src/AppCapsule.Desktop/Platform/Windows/**`, `README.md` | `antigravity/M4-01B-desktop-windows` | `Planned (Local — after M4-01A)` | `Local` |
+| **M4-01B** | Windows Desktop integration (system tray drift monitor, UAC `--elevated-worker` handoff, `capsule schedule` Task Scheduler integration & Windows release packaging) | `antigravity` | `src/AppCapsule.Windows/Scheduling/**`, `src/AppCapsule.Cli/**`, `src/AppCapsule.Desktop/Platform/Windows/**`, `src/AppCapsule.Desktop/AppCapsule.Desktop.csproj`, `src/AppCapsule.Desktop/App.axaml.cs`, `tests/AppCapsule.Windows.Tests/**`, `tests/AppCapsule.Desktop.Tests/**` | `antigravity/M4-01B-desktop-windows` | `Ready (Local)` | `Local` |
 
 ---
 
@@ -43,4 +43,5 @@ These tasks live inside cross-platform `net10.0` projects with **zero overlap** 
 | **M3-01** | Dual-mode "Learn App" Windows recorder (FSW + `HKCU\Software` diff, `TraceEvent` Kernel ETW), authenticated `--elevated-worker` named-pipe IPC, and `capsule learn` CLI | `antigravity` | PR #9 (`antigravity/M3-01-learn-etw-ipc`) | `Done` | `Local` |
 | **M3-02A** | Windows Sandbox (`.wsb`) core planner, `verify.ps1` renderer, `sandbox-report.json` serializer/validator & secret policy (`src/AppCapsule.Core/Sandbox/**`) | `cloud` | PR #8 (`cloud/M3-02A-sandbox-core`) | `Done` | `Cloud` |
 | **M3-02B** | `WindowsSandboxProcessRunner`, `WindowsSandboxAvailability`, `WindowsSandboxVerificationService` & `capsule verify-sandbox` CLI | `antigravity` | PR #10 (`antigravity/M3-02B-wsb-runner`) | `Done` | `Local` |
-| **M1P-01** | Milestone 1 CLI UX & noise polish (conditional `system-dev-packages` note, deduplicated `Post-Restore Checklist:` / locks on `--yes`, vendor task filter, PowerShell version probe) | `antigravity` | `antigravity/M1P-01-cli-ux-polish` | `Done` | `Local` |
+| **M1P-01** | Milestone 1 CLI UX & noise polish (conditional `system-dev-packages` note, deduplicated `Post-Restore Checklist:` / locks on `--yes`, vendor task filter, PowerShell version probe) | `antigravity` | PR #12 (`antigravity/M1P-01-cli-ux-polish`) | `Done` | `Local` |
+| **M4-01A** | Avalonia Desktop MVVM core & cross-platform UI shell (`AppCapsule.Desktop` 5 views + ViewModels bound to Core interfaces; DI seams) | `cloud` | PR #11 (`cloud/M4-01A-desktop-mvvm`) | `Done` | `Cloud` |

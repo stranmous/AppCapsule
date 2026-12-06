@@ -69,7 +69,7 @@
 
 ### Reviewer Sign-off
 
-- **Reviewer (`antigravity` | `cloud` | `user`):** `Pending`
-- **Review Date (UTC):** `Pending`
-- **Verification on Target Host:** `Pending`
-- **Sign-off Notes:** `Pending local Windows AppCapsule.slnx integration & dotnet test AppCapsule.slnx verification before merge to main`
+- **Reviewer (`antigravity` | `cloud` | `user`):** `antigravity`
+- **Review Date (UTC):** `2026-12-06T11:52:00Z`
+- **Verification on Target Host:** `Passed` — `dotnet restore AppCapsule.slnx`, `dotnet build AppCapsule.slnx --no-restore` (`0W/0E` across all 7 projects), `dotnet test AppCapsule.slnx --no-build` (`217/217` passed, `0` failed, `0` skipped: Core, Desktop, Windows), `dotnet build src/AppCapsule.Core/AppCapsule.Core.csproj -c Release -p:EnableAotAnalyzer=true --no-incremental` (`0W/0E`)
+- **Sign-off Notes:** `Clean MVVM + DI seam architecture (Avalonia 12.2.1 + CommunityToolkit.Mvvm 8.4.2, compiled bindings, zero warnings under TreatWarningsAsErrors). Wired AppCapsule.Desktop and AppCapsule.Desktop.Tests into AppCapsule.slnx, reconciled TASK_BOARD.md (M4-01A Done, queued M4-02A & M4-01B), and approved for merge to main.`
