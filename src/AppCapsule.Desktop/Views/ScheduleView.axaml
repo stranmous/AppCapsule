@@ -1,59 +1,160 @@
 <UserControl xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:sys="clr-namespace:System;assembly=System.Runtime"
              xmlns:vm="using:AppCapsule.Desktop.ViewModels"
              x:Class="AppCapsule.Desktop.Views.ScheduleView"
              x:DataType="vm:ScheduleViewModel"
              x:CompileBindings="True">
-  <StackPanel Spacing="18">
-    <DockPanel>
-      <TextBlock DockPanel.Dock="Left" Text="Schedule &amp; Automation" FontSize="24" FontWeight="SemiBold" Foreground="{DynamicResource AppTextPrimary}" />
-      <Button DockPanel.Dock="Right" Content="Refresh Status" Command="{Binding RefreshCommand}" Padding="12,6" HorizontalAlignment="Right" />
-    </DockPanel>
 
-    <ProgressBar IsIndeterminate="True" IsVisible="{Binding IsBusy}" Height="4" />
-
-    <Border IsVisible="{Binding HasError}" Background="{DynamicResource AppDangerBg}" CornerRadius="6" Padding="10">
-      <TextBlock Text="{Binding ErrorMessage}" Foreground="{DynamicResource AppDangerFg}" FontSize="12" TextWrapping="Wrap" />
-    </Border>
-
-    <Border Background="{DynamicResource AppCardBg}" BorderBrush="{DynamicResource AppBorderBrush}" BorderThickness="1" CornerRadius="8" Padding="16">
-      <StackPanel Spacing="10">
-        <StackPanel Orientation="Horizontal" Spacing="10">
-          <TextBlock Text="Passive Drift Monitor (\AppCapsule\DriftCheck)" FontSize="16" FontWeight="SemiBold" Foreground="{DynamicResource AppTextPrimary}" />
-          <Border IsVisible="{Binding DriftCheckEnabled}" Background="{DynamicResource AppSuccessBg}" CornerRadius="4" Padding="6,2">
-            <TextBlock Text="ENABLED" FontSize="10" FontWeight="Bold" Foreground="{DynamicResource AppSuccessFg}" />
-          </Border>
+  <ScrollViewer>
+    <StackPanel Spacing="20">
+      <!-- Header -->
+      <Grid ColumnDefinitions="*,Auto">
+        <StackPanel Grid.Column="0" Spacing="4">
+          <TextBlock Text="Schedule &amp; Automation"
+                     FontSize="26"
+                     FontWeight="Bold"
+                     Foreground="{DynamicResource AppTextPrimary}" />
+          <TextBlock Text="Manage Windows Task Scheduler jobs for automated drift monitoring and unattended workstation snapshots."
+                     FontSize="13"
+                     Foreground="{DynamicResource AppTextMuted}" />
         </StackPanel>
-        <TextBlock Text="{Binding DriftCheckStatus}" Foreground="{DynamicResource AppTextMuted}" FontSize="12" TextWrapping="Wrap" />
-        <WrapPanel Orientation="Horizontal">
-          <TextBlock Text="Interval (1–168 hrs):" VerticalAlignment="Center" Margin="0,0,8,6" Foreground="{DynamicResource AppTextPrimary}" />
-          <TextBox Text="{Binding DriftCheckIntervalHours}" Width="80" Margin="0,0,12,6" />
-          <TextBox PlaceholderText="Profile name (optional)" Text="{Binding DriftCheckProfile}" Width="200" Margin="0,0,12,6" />
-          <Button Content="Enable Drift Check" Command="{Binding EnableDriftCheckCommand}" Padding="12,6" Margin="0,0,8,6" />
-          <Button Content="Disable" Command="{Binding DisableDriftCheckCommand}" Padding="12,6" Margin="0,0,0,6" />
-        </WrapPanel>
-      </StackPanel>
-    </Border>
+        <Button Grid.Column="1" Classes="secondary" Content="Refresh Status" Command="{Binding RefreshCommand}" VerticalAlignment="Center" />
+      </Grid>
 
-    <Border Background="{DynamicResource AppCardBg}" BorderBrush="{DynamicResource AppBorderBrush}" BorderThickness="1" CornerRadius="8" Padding="16">
-      <StackPanel Spacing="10">
-        <StackPanel Orientation="Horizontal" Spacing="10">
-          <TextBlock Text="Automated Snapshots (\AppCapsule\AutoSnapshot)" FontSize="16" FontWeight="SemiBold" Foreground="{DynamicResource AppTextPrimary}" />
-          <Border IsVisible="{Binding AutoSnapshotEnabled}" Background="{DynamicResource AppSuccessBg}" CornerRadius="4" Padding="6,2">
-            <TextBlock Text="ENABLED" FontSize="10" FontWeight="Bold" Foreground="{DynamicResource AppSuccessFg}" />
-          </Border>
-        </StackPanel>
-        <TextBlock Text="{Binding AutoSnapshotStatus}" Foreground="{DynamicResource AppTextMuted}" FontSize="12" TextWrapping="Wrap" />
-        <WrapPanel Orientation="Horizontal">
-          <TextBlock Text="Interval (1–168 hrs):" VerticalAlignment="Center" Margin="0,0,8,6" Foreground="{DynamicResource AppTextPrimary}" />
-          <TextBox Text="{Binding AutoSnapshotIntervalHours}" Width="80" Margin="0,0,12,6" />
-          <TextBox PlaceholderText="Profile name (optional)" Text="{Binding AutoSnapshotProfile}" Width="200" Margin="0,0,12,6" />
-          <Button Content="Enable Auto-Snapshot" Command="{Binding EnableAutoSnapshotCommand}" Padding="12,6" Margin="0,0,8,6" />
-          <Button Content="Disable" Command="{Binding DisableAutoSnapshotCommand}" Padding="12,6" Margin="0,0,0,6" />
-        </WrapPanel>
-      </StackPanel>
-    </Border>
+      <!-- Bridge Unavailable Banner -->
+      <Border IsVisible="{Binding !IsScheduleBridgeAvailable}"
+              Background="{DynamicResource AppWarningBg}"
+              BorderBrush="{DynamicResource AppWarningFg}"
+              BorderThickness="1"
+              CornerRadius="10"
+              Padding="14">
+        <TextBlock Text="Windows Task Scheduler bridge is not active on this host. Controls remain testable in preview mode."
+                   FontSize="12"
+                   FontWeight="SemiBold"
+                   Foreground="{DynamicResource AppWarningFg}" />
+      </Border>
 
-    <TextBlock Text="{Binding StatusMessage}" Foreground="{DynamicResource AppTextMuted}" FontSize="12" TextWrapping="Wrap" />
-  </StackPanel>
+      <!-- Two-Column Automation Cards -->
+      <Grid ColumnDefinitions="*,*" ColumnSpacing="16">
+        <!-- DriftCheck Card -->
+        <Border Grid.Column="0" Classes="card">
+          <StackPanel Spacing="14">
+            <Grid ColumnDefinitions="*,Auto">
+              <StackPanel Grid.Column="0" Spacing="2">
+                <TextBlock Text="\AppCapsule\DriftCheck" FontSize="16" FontWeight="SemiBold" Foreground="{DynamicResource AppTextPrimary}" />
+                <TextBlock Text="Checks live workstation configs against latest snapshot." FontSize="12" Foreground="{DynamicResource AppTextMuted}" />
+              </StackPanel>
+              <Panel Grid.Column="1" VerticalAlignment="Top">
+                <Border IsVisible="{Binding DriftCheckEnabled}" Background="{DynamicResource AppSuccessBg}" CornerRadius="12" Padding="10,4">
+                  <TextBlock Text="{Binding DriftBadgeText}" FontSize="11" FontWeight="Bold" Foreground="{DynamicResource AppSuccessFg}" />
+                </Border>
+                <Border IsVisible="{Binding !DriftCheckEnabled}" Background="{DynamicResource AppNoiseBg}" CornerRadius="12" Padding="10,4">
+                  <TextBlock Text="{Binding DriftBadgeText}" FontSize="11" FontWeight="Bold" Foreground="{DynamicResource AppNoiseFg}" />
+                </Border>
+              </Panel>
+            </Grid>
+
+            <!-- Quick Interval Preset Chips -->
+            <StackPanel Spacing="6">
+              <TextBlock Text="QUICK INTERVAL PRESETS" FontSize="10" FontWeight="SemiBold" Foreground="{DynamicResource AppTextMuted}" />
+              <WrapPanel Orientation="Horizontal" ItemSpacing="8" LineSpacing="6">
+                <Button Classes="pill" Classes.active="{Binding IsDrift6h}" Content="6h" Command="{Binding SetDriftPresetCommand}">
+                  <Button.CommandParameter><sys:Int32>6</sys:Int32></Button.CommandParameter>
+                </Button>
+                <Button Classes="pill" Classes.active="{Binding IsDrift12h}" Content="12h" Command="{Binding SetDriftPresetCommand}">
+                  <Button.CommandParameter><sys:Int32>12</sys:Int32></Button.CommandParameter>
+                </Button>
+                <Button Classes="pill" Classes.active="{Binding IsDrift24h}" Content="24h Daily" Command="{Binding SetDriftPresetCommand}">
+                  <Button.CommandParameter><sys:Int32>24</sys:Int32></Button.CommandParameter>
+                </Button>
+                <Button Classes="pill" Classes.active="{Binding IsDrift168h}" Content="168h Weekly" Command="{Binding SetDriftPresetCommand}">
+                  <Button.CommandParameter><sys:Int32>168</sys:Int32></Button.CommandParameter>
+                </Button>
+              </WrapPanel>
+            </StackPanel>
+
+            <Grid ColumnDefinitions="150,*" ColumnSpacing="10">
+              <StackPanel Grid.Column="0" Spacing="4">
+                <TextBlock Text="Interval (Hours)" FontSize="11" Foreground="{DynamicResource AppTextMuted}" />
+                <NumericUpDown Minimum="1" Maximum="168" Value="{Binding DriftCheckIntervalHours}" />
+              </StackPanel>
+              <StackPanel Grid.Column="1" Spacing="4">
+                <TextBlock Text="Profile (Optional)" FontSize="11" Foreground="{DynamicResource AppTextMuted}" />
+                <TextBox Text="{Binding DriftCheckProfile}" PlaceholderText="e.g. dev-workstation" />
+              </StackPanel>
+            </Grid>
+
+            <StackPanel Orientation="Horizontal" Spacing="10">
+              <Button Classes="primary" Content="Enable DriftCheck" Command="{Binding EnableDriftCheckCommand}" />
+              <Button Classes="secondary" Content="Disable" Command="{Binding DisableDriftCheckCommand}" />
+            </StackPanel>
+
+            <Border Background="{DynamicResource AppSurfaceBg}" BorderBrush="{DynamicResource AppBorderBrush}" BorderThickness="1" CornerRadius="8" Padding="10">
+              <TextBlock Text="{Binding DriftCheckStatus}" FontSize="12" TextWrapping="Wrap" Foreground="{DynamicResource AppTextMuted}" />
+            </Border>
+          </StackPanel>
+        </Border>
+
+        <!-- AutoSnapshot Card -->
+        <Border Grid.Column="1" Classes="card">
+          <StackPanel Spacing="14">
+            <Grid ColumnDefinitions="*,Auto">
+              <StackPanel Grid.Column="0" Spacing="2">
+                <TextBlock Text="\AppCapsule\AutoSnapshot" FontSize="16" FontWeight="SemiBold" Foreground="{DynamicResource AppTextPrimary}" />
+                <TextBlock Text="Captures scheduled deduplicated workstation snapshots." FontSize="12" Foreground="{DynamicResource AppTextMuted}" />
+              </StackPanel>
+              <Panel Grid.Column="1" VerticalAlignment="Top">
+                <Border IsVisible="{Binding AutoSnapshotEnabled}" Background="{DynamicResource AppSuccessBg}" CornerRadius="12" Padding="10,4">
+                  <TextBlock Text="{Binding AutoSnapshotBadgeText}" FontSize="11" FontWeight="Bold" Foreground="{DynamicResource AppSuccessFg}" />
+                </Border>
+                <Border IsVisible="{Binding !AutoSnapshotEnabled}" Background="{DynamicResource AppNoiseBg}" CornerRadius="12" Padding="10,4">
+                  <TextBlock Text="{Binding AutoSnapshotBadgeText}" FontSize="11" FontWeight="Bold" Foreground="{DynamicResource AppNoiseFg}" />
+                </Border>
+              </Panel>
+            </Grid>
+
+            <!-- Quick Interval Preset Chips -->
+            <StackPanel Spacing="6">
+              <TextBlock Text="QUICK INTERVAL PRESETS" FontSize="10" FontWeight="SemiBold" Foreground="{DynamicResource AppTextMuted}" />
+              <WrapPanel Orientation="Horizontal" ItemSpacing="8" LineSpacing="6">
+                <Button Classes="pill" Classes.active="{Binding IsAuto6h}" Content="6h" Command="{Binding SetAutoSnapshotPresetCommand}">
+                  <Button.CommandParameter><sys:Int32>6</sys:Int32></Button.CommandParameter>
+                </Button>
+                <Button Classes="pill" Classes.active="{Binding IsAuto12h}" Content="12h" Command="{Binding SetAutoSnapshotPresetCommand}">
+                  <Button.CommandParameter><sys:Int32>12</sys:Int32></Button.CommandParameter>
+                </Button>
+                <Button Classes="pill" Classes.active="{Binding IsAuto24h}" Content="24h Daily" Command="{Binding SetAutoSnapshotPresetCommand}">
+                  <Button.CommandParameter><sys:Int32>24</sys:Int32></Button.CommandParameter>
+                </Button>
+                <Button Classes="pill" Classes.active="{Binding IsAuto168h}" Content="168h Weekly" Command="{Binding SetAutoSnapshotPresetCommand}">
+                  <Button.CommandParameter><sys:Int32>168</sys:Int32></Button.CommandParameter>
+                </Button>
+              </WrapPanel>
+            </StackPanel>
+
+            <Grid ColumnDefinitions="150,*" ColumnSpacing="10">
+              <StackPanel Grid.Column="0" Spacing="4">
+                <TextBlock Text="Interval (Hours)" FontSize="11" Foreground="{DynamicResource AppTextMuted}" />
+                <NumericUpDown Minimum="1" Maximum="168" Value="{Binding AutoSnapshotIntervalHours}" />
+              </StackPanel>
+              <StackPanel Grid.Column="1" Spacing="4">
+                <TextBlock Text="Profile (Optional)" FontSize="11" Foreground="{DynamicResource AppTextMuted}" />
+                <TextBox Text="{Binding AutoSnapshotProfile}" PlaceholderText="e.g. dev-workstation" />
+              </StackPanel>
+            </Grid>
+
+            <StackPanel Orientation="Horizontal" Spacing="10">
+              <Button Classes="primary" Content="Enable AutoSnapshot" Command="{Binding EnableAutoSnapshotCommand}" />
+              <Button Classes="secondary" Content="Disable" Command="{Binding DisableAutoSnapshotCommand}" />
+            </StackPanel>
+
+            <Border Background="{DynamicResource AppSurfaceBg}" BorderBrush="{DynamicResource AppBorderBrush}" BorderThickness="1" CornerRadius="8" Padding="10">
+              <TextBlock Text="{Binding AutoSnapshotStatus}" FontSize="12" TextWrapping="Wrap" Foreground="{DynamicResource AppTextMuted}" />
+            </Border>
+          </StackPanel>
+        </Border>
+      </Grid>
+    </StackPanel>
+  </ScrollViewer>
 </UserControl>

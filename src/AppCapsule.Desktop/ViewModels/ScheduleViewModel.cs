@@ -6,7 +6,7 @@ namespace AppCapsule.Desktop.ViewModels;
 
 /// <summary>
 /// 6th Desktop view model managing Windows Task Scheduler automation for
-/// <c>\AppCapsule\DriftCheck</c> and <c>\AppCapsule\AutoSnapshot</c> (Spec §8.9).
+/// <c>\AppCapsule\DriftCheck</c> and <c>\AppCapsule\AutoSnapshot</c> with quick interval preset chips (Spec §8.9).
 /// </summary>
 public sealed partial class ScheduleViewModel : ViewModelBase
 {
@@ -44,6 +44,19 @@ public sealed partial class ScheduleViewModel : ViewModelBase
     [ObservableProperty]
     private string _autoSnapshotStatus = "Not loaded yet.";
 
+    public string DriftBadgeText => DriftCheckEnabled ? "ACTIVE" : "PAUSED";
+    public string AutoSnapshotBadgeText => AutoSnapshotEnabled ? "ACTIVE" : "PAUSED";
+
+    public bool IsDrift6h => DriftCheckIntervalHours == 6;
+    public bool IsDrift12h => DriftCheckIntervalHours == 12;
+    public bool IsDrift24h => DriftCheckIntervalHours == 24;
+    public bool IsDrift168h => DriftCheckIntervalHours == 168;
+
+    public bool IsAuto6h => AutoSnapshotIntervalHours == 6;
+    public bool IsAuto12h => AutoSnapshotIntervalHours == 12;
+    public bool IsAuto24h => AutoSnapshotIntervalHours == 24;
+    public bool IsAuto168h => AutoSnapshotIntervalHours == 168;
+
     public ScheduleViewModel(IDesktopPlatformBridge platformBridge)
     {
         ArgumentNullException.ThrowIfNull(platformBridge);
@@ -54,6 +67,31 @@ public sealed partial class ScheduleViewModel : ViewModelBase
             StatusMessage = "Task Scheduler bridge is not attached on this host.";
         }
     }
+
+    partial void OnDriftCheckEnabledChanged(bool value) => OnPropertyChanged(nameof(DriftBadgeText));
+    partial void OnAutoSnapshotEnabledChanged(bool value) => OnPropertyChanged(nameof(AutoSnapshotBadgeText));
+
+    partial void OnDriftCheckIntervalHoursChanged(int value)
+    {
+        OnPropertyChanged(nameof(IsDrift6h));
+        OnPropertyChanged(nameof(IsDrift12h));
+        OnPropertyChanged(nameof(IsDrift24h));
+        OnPropertyChanged(nameof(IsDrift168h));
+    }
+
+    partial void OnAutoSnapshotIntervalHoursChanged(int value)
+    {
+        OnPropertyChanged(nameof(IsAuto6h));
+        OnPropertyChanged(nameof(IsAuto12h));
+        OnPropertyChanged(nameof(IsAuto24h));
+        OnPropertyChanged(nameof(IsAuto168h));
+    }
+
+    [RelayCommand]
+    public void SetDriftPreset(int hours) => DriftCheckIntervalHours = hours;
+
+    [RelayCommand]
+    public void SetAutoSnapshotPreset(int hours) => AutoSnapshotIntervalHours = hours;
 
     [RelayCommand]
     public Task RefreshAsync(CancellationToken ct = default) => RunSafeAsync(async token =>

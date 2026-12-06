@@ -4,47 +4,135 @@
              x:Class="AppCapsule.Desktop.Views.RescueLearnView"
              x:DataType="vm:RescueLearnViewModel"
              x:CompileBindings="True">
-  <StackPanel Spacing="18">
-    <TextBlock Text="Rescue &amp; Learn Tools" FontSize="24" FontWeight="SemiBold" Foreground="{DynamicResource AppTextPrimary}" />
-    <ProgressBar IsIndeterminate="True" IsVisible="{Binding IsBusy}" Height="4" />
 
-    <Border IsVisible="{Binding HasError}" Background="{DynamicResource AppDangerBg}" CornerRadius="6" Padding="10">
-      <TextBlock Text="{Binding ErrorMessage}" Foreground="{DynamicResource AppDangerFg}" FontSize="12" TextWrapping="Wrap" />
-    </Border>
-
-    <Border Background="{DynamicResource AppCardBg}" BorderBrush="{DynamicResource AppBorderBrush}" BorderThickness="1" CornerRadius="8" Padding="16">
-      <StackPanel Spacing="10">
-        <TextBlock Text="Dead-SSD Offline Rescue (Wedge B)" FontSize="16" FontWeight="SemiBold" Foreground="{DynamicResource AppTextPrimary}" />
-        <WrapPanel Orientation="Horizontal">
-          <TextBox PlaceholderText="Offline drive root (e.g. D:\)" Text="{Binding SourceRoot}" Width="260" Margin="0,0,8,6" />
-          <Button Content="Browse..." Command="{Binding BrowseSourceRootCommand}" Padding="10,6" Margin="0,0,8,6" />
-          <TextBox PlaceholderText="Original OS drive (C:)" Text="{Binding OriginalSystemDrive}" Width="90" Margin="0,0,8,6" />
-          <Button Content="Inspect Drive" Command="{Binding InspectOfflineDriveCommand}" Padding="12,6" Margin="0,0,0,6" />
-        </WrapPanel>
-        <WrapPanel Orientation="Horizontal">
-          <ComboBox ItemsSource="{Binding DiscoveredUsers}" SelectedItem="{Binding SelectedRescueUser}" Width="180" Margin="0,0,8,6" />
-          <TextBox PlaceholderText="Report output directory..." Text="{Binding RescueOutputDirectory}" Width="240" Margin="0,0,8,6" />
-          <Button Content="Browse..." Command="{Binding BrowseRescueOutputDirectoryCommand}" Padding="10,6" Margin="0,0,8,6" />
-          <Button Content="Export Rescue Report" Command="{Binding ExportRescueReportCommand}" Padding="12,6" Margin="0,0,0,6" />
-        </WrapPanel>
-        <TextBlock Text="{Binding RescueAccessWarning}" Foreground="{DynamicResource AppDangerFg}" FontSize="12" TextWrapping="Wrap" />
+  <ScrollViewer>
+    <StackPanel Spacing="20">
+      <!-- Header -->
+      <StackPanel Spacing="4">
+        <TextBlock Text="Rescue &amp; Learn Tools"
+                   FontSize="26"
+                   FontWeight="Bold"
+                   Foreground="{DynamicResource AppTextPrimary}" />
+        <TextBlock Text="Recover configurations from unbootable offline Windows drives (Wedge B) or record new YAML adapters."
+                   FontSize="13"
+                   Foreground="{DynamicResource AppTextMuted}" />
       </StackPanel>
-    </Border>
 
-    <Border Background="{DynamicResource AppCardBg}" BorderBrush="{DynamicResource AppBorderBrush}" BorderThickness="1" CornerRadius="8" Padding="16">
-      <StackPanel Spacing="10">
-        <TextBlock Text="Learn App Adapter Recorder" FontSize="16" FontWeight="SemiBold" Foreground="{DynamicResource AppTextPrimary}" />
-        <WrapPanel Orientation="Horizontal">
-          <TextBox PlaceholderText="App Name (e.g. Acme Synth)" Text="{Binding LearnAppName}" Width="220" Margin="0,0,8,6" />
-          <TextBox PlaceholderText="Executable path (optional)" Text="{Binding LearnExecutablePath}" Width="240" Margin="0,0,8,6" />
-          <CheckBox Content="Elevated ETW Mode" IsChecked="{Binding UseElevatedEtw}" VerticalAlignment="Center" Margin="0,0,10,6" />
-          <Button Content="Synthesize / Record Draft" Command="{Binding RunLearnRecorderCommand}" Padding="12,6" Margin="0,0,0,6" />
-        </WrapPanel>
-        <TextBlock Text="{Binding LearnModeSummary}" Foreground="{DynamicResource AppAccentBrush}" FontSize="12" />
-        <TextBox Text="{Binding DraftYamlPreview}" IsReadOnly="True" AcceptsReturn="True" Height="180" FontFamily="Consolas,Menlo,monospace" />
-      </StackPanel>
-    </Border>
+      <!-- Card 1: Dead-SSD Offline Rescue -->
+      <Border Classes="card">
+        <StackPanel Spacing="14">
+          <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
+            <PathIcon Data="{StaticResource IconRescue}" Width="18" Height="18" Foreground="{DynamicResource AppWarningFg}" />
+            <StackPanel Spacing="1">
+              <TextBlock Text="Dead-SSD Offline Drive Rescue" FontSize="16" FontWeight="SemiBold" Foreground="{DynamicResource AppTextPrimary}" />
+              <TextBlock Text="Mount an old Windows volume via USB/SATA and inspect recoverable user profiles and NTUSER.DAT hives." FontSize="12" Foreground="{DynamicResource AppTextMuted}" />
+            </StackPanel>
+          </StackPanel>
 
-    <TextBlock Text="{Binding StatusMessage}" Foreground="{DynamicResource AppTextMuted}" FontSize="12" TextWrapping="Wrap" />
-  </StackPanel>
+          <Grid ColumnDefinitions="*,140,Auto" ColumnSpacing="10">
+            <TextBox Grid.Column="0"
+                     Text="{Binding SourceRoot}"
+                     PlaceholderText="Offline drive or user root (e.g. D:\ or D:\Users\OldUser)" />
+            <TextBox Grid.Column="1"
+                     Text="{Binding OriginalSystemDrive}"
+                     PlaceholderText="Original drive (C:)" />
+            <Button Grid.Column="2" Classes="secondary" Content="Browse..." Command="{Binding BrowseSourceRootCommand}" />
+          </Grid>
+
+          <Grid ColumnDefinitions="240,*,Auto" ColumnSpacing="10">
+            <ComboBox Grid.Column="0"
+                      ItemsSource="{Binding DiscoveredUsers}"
+                      SelectedItem="{Binding SelectedRescueUser}"
+                      PlaceholderText="Select discovered user..."
+                      HorizontalAlignment="Stretch" />
+            <TextBox Grid.Column="1"
+                     Text="{Binding RescueOutputDirectory}"
+                     PlaceholderText="Rescue report output folder..." />
+            <Button Grid.Column="2" Classes="secondary" Content="Browse..." Command="{Binding BrowseRescueOutputDirectoryCommand}" />
+          </Grid>
+
+          <StackPanel Orientation="Horizontal" Spacing="10">
+            <Button Classes="primary" Content="Inspect Offline Drive" Command="{Binding InspectOfflineDriveCommand}" />
+            <Button Classes="secondary" Content="Export Rescue Report" Command="{Binding ExportRescueReportCommand}" />
+          </StackPanel>
+
+          <!-- Discovered User Pills -->
+          <StackPanel Spacing="6">
+            <TextBlock Text="DISCOVERED USER PROFILES" FontSize="10" FontWeight="SemiBold" Foreground="{DynamicResource AppTextMuted}" />
+            <ItemsControl ItemsSource="{Binding DiscoveredUsers}">
+              <ItemsControl.ItemsPanel>
+                <ItemsPanelTemplate>
+                  <WrapPanel Orientation="Horizontal" ItemSpacing="8" LineSpacing="6" />
+                </ItemsPanelTemplate>
+              </ItemsControl.ItemsPanel>
+              <ItemsControl.ItemTemplate>
+                <DataTemplate x:DataType="x:String">
+                  <Border Background="{DynamicResource AppAccentSubtleBg}" BorderBrush="{DynamicResource AppAccentBrush}" BorderThickness="1" CornerRadius="12" Padding="10,4">
+                    <TextBlock Text="{Binding}" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource AppAccentBrush}" />
+                  </Border>
+                </DataTemplate>
+              </ItemsControl.ItemTemplate>
+            </ItemsControl>
+          </StackPanel>
+
+          <TextBlock Text="{Binding RescueAccessWarning}"
+                     IsVisible="{Binding RescueAccessWarning, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"
+                     FontSize="12"
+                     Foreground="{DynamicResource AppWarningFg}"
+                     TextWrapping="Wrap" />
+        </StackPanel>
+      </Border>
+
+      <!-- Card 2: Learn App YAML Synthesizer -->
+      <Border Classes="card">
+        <StackPanel Spacing="14">
+          <Grid ColumnDefinitions="*,Auto">
+            <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
+              <PathIcon Data="{StaticResource IconSpark}" Width="18" Height="18" Foreground="{DynamicResource AppAccentBrush}" />
+              <StackPanel Spacing="1">
+                <TextBlock Text="Learn App Adapter Synthesizer" FontSize="16" FontWeight="SemiBold" Foreground="{DynamicResource AppTextPrimary}" />
+                <TextBlock Text="{Binding LearnModeSummary}" FontSize="12" Foreground="{DynamicResource AppTextMuted}" />
+              </StackPanel>
+            </StackPanel>
+            <Button Grid.Column="1" Classes="secondary" Click="CopyYaml_Click">
+              <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                <PathIcon Data="{StaticResource IconCopy}" Width="14" Height="14" />
+                <TextBlock Text="Copy YAML" VerticalAlignment="Center" />
+              </StackPanel>
+            </Button>
+          </Grid>
+
+          <Grid ColumnDefinitions="240,*,Auto" ColumnSpacing="10">
+            <TextBox Grid.Column="0"
+                     Text="{Binding LearnAppName}"
+                     PlaceholderText="App name (e.g. Obsidian)" />
+            <TextBox Grid.Column="1"
+                     Text="{Binding LearnExecutablePath}"
+                     PlaceholderText="Optional executable path..." />
+            <Button Grid.Column="2" Classes="primary" Content="Synthesize / Record Draft" Command="{Binding RunLearnRecorderCommand}" />
+          </Grid>
+
+          <ToggleSwitch IsChecked="{Binding UseElevatedEtw}"
+                        OnContent="Elevated Kernel ETW Deep Trace"
+                        OffContent="Standard FileSystemWatcher + HKCU Diff" />
+
+          <Border Background="{DynamicResource AppSubtleBg}"
+                  BorderBrush="{DynamicResource AppBorderBrush}"
+                  BorderThickness="1"
+                  CornerRadius="8"
+                  Padding="12">
+            <TextBox Text="{Binding DraftYamlPreview}"
+                     IsReadOnly="True"
+                     AcceptsReturn="True"
+                     MinHeight="200"
+                     MaxHeight="340"
+                     FontFamily="Consolas, monospace"
+                     FontSize="12"
+                     Background="Transparent"
+                     BorderThickness="0" />
+          </Border>
+        </StackPanel>
+      </Border>
+    </StackPanel>
+  </ScrollViewer>
 </UserControl>

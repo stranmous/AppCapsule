@@ -1,4 +1,5 @@
 using System.Collections.ObjectModel;
+using AppCapsule.Core.Adapters;
 using AppCapsule.Desktop.Services;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
@@ -6,8 +7,8 @@ using CommunityToolkit.Mvvm.Input;
 namespace AppCapsule.Desktop.ViewModels;
 
 /// <summary>
-/// Workstation &amp; Adapters view model displaying detected adapters with channel pills,
-/// support tiers, live search filtering, empty-state flags, and profile selection (Spec §8.9).
+/// Interactive Workstation &amp; Adapters view model with category filter chips, channel filter,
+/// search box, profile selector (with Default Workstation fallback), and master-detail inspector (Spec §8.9).
 /// </summary>
 public sealed partial class WorkstationViewModel : ViewModelBase
 {
@@ -15,7 +16,7 @@ public sealed partial class WorkstationViewModel : ViewModelBase
     private readonly List<DesktopAdapterSummary> _allAdapters = [];
 
     public ObservableCollection<DesktopAdapterSummary> FilteredAdapters { get; } = [];
-    public ObservableCollection<string> Profiles { get; } = [];
+    public ObservableCollection<string> Profiles { get; } = ["Default Workstation"];
     public IReadOnlyList<string> ChannelFilters { get; } = ["All", "win32", "msix", "scoop", "portable", "system", "offline"];
 
     [ObservableProperty]
@@ -28,7 +29,23 @@ public sealed partial class WorkstationViewModel : ViewModelBase
     private string _selectedChannelFilter = "All";
 
     [ObservableProperty]
+    private string _selectedCategoryFilter = "All";
+
+    [ObservableProperty]
+    private DesktopAdapterSummary? _selectedAdapter;
+
+    [ObservableProperty]
     private bool _isEmptyState = true;
+
+    public bool HasSelectedAdapter => SelectedAdapter is not null;
+    public string SelectedAdapterElevationBadge => SelectedAdapter is { RequiresElevation: true } ? "Requires Admin (UAC)" : "Standard User";
+
+    public bool IsCategoryAll => string.Equals(SelectedCategoryFilter, "All", StringComparison.OrdinalIgnoreCase);
+    public bool IsCategoryDev => string.Equals(SelectedCategoryFilter, "Dev", StringComparison.OrdinalIgnoreCase);
+    public bool IsCategoryCreator => string.Equals(SelectedCategoryFilter, "Creator", StringComparison.OrdinalIgnoreCase);
+    public bool IsCategoryUtility => string.Equals(SelectedCategoryFilter, "Utility", StringComparison.OrdinalIgnoreCase);
+    public bool IsCategorySystem => string.Equals(SelectedCategoryFilter, "System", StringComparison.OrdinalIgnoreCase);
+    public bool IsCategoryOffline => string.Equals(SelectedCategoryFilter, "Offline", StringComparison.OrdinalIgnoreCase);
 
     public WorkstationViewModel(IDesktopVaultService vaultService)
     {
@@ -40,17 +57,66 @@ public sealed partial class WorkstationViewModel : ViewModelBase
 
     partial void OnSelectedChannelFilterChanged(string value) => ApplyFilters();
 
+    partial void OnSelectedCategoryFilterChanged(string value)
+    {
+        OnPropertyChanged(nameof(IsCategoryAll));
+        OnPropertyChanged(nameof(IsCategoryDev));
+        OnPropertyChanged(nameof(IsCategoryCreator));
+        OnPropertyChanged(nameof(IsCategoryUtility));
+        OnPropertyChanged(nameof(IsCategorySystem));
+        OnPropertyChanged(nameof(IsCategoryOffline));
+        ApplyFilters();
+    }
+
+    partial void OnSelectedAdapterChanged(DesktopAdapterSummary? value)
+    {
+        OnPropertyChanged(nameof(HasSelectedAdapter));
+        OnPropertyChanged(nameof(SelectedAdapterElevationBadge));
+    }
+
+    [RelayCommand]
+    public void SelectCategory(string? category)
+    {
+        SelectedCategoryFilter = string.IsNullOrWhiteSpace(category) ? "All" : category;
+    }
+
+    [RelayCommand]
+    public void ClearFilters()
+    {
+        SearchQuery = string.Empty;
+        SelectedChannelFilter = "All";
+        SelectedCategoryFilter = "All";
+    }
+
+    [RelayCommand]
+    public Task CaptureAllAsync(CancellationToken ct = default) => RunSafeAsync(async token =>
+    {
+        var result = await _vaultService.TriggerQuickCaptureAsync(SelectedProfile, token).ConfigureAwait(false);
+        StatusMessage = result.Message;
+        if (!result.Succeeded)
+        {
+            ErrorMessage = result.Message;
+        }
+    }, ct);
+
     [RelayCommand]
     public Task RefreshAsync(CancellationToken ct = default) => RunSafeAsync(async token =>
     {
         var profileNames = await _vaultService.LoadProfileNamesAsync(token).ConfigureAwait(false);
         Profiles.Clear();
-        foreach (var profile in profileNames)
+        if (profileNames.Count == 0)
         {
-            Profiles.Add(profile);
+            Profiles.Add("Default Workstation");
+        }
+        else
+        {
+            foreach (var profile in profileNames)
+            {
+                Profiles.Add(profile);
+            }
         }
 
-        if (!Profiles.Contains(SelectedProfile) && Profiles.Count > 0)
+        if (!Profiles.Contains(SelectedProfile))
         {
             SelectedProfile = Profiles[0];
         }
@@ -63,12 +129,19 @@ public sealed partial class WorkstationViewModel : ViewModelBase
 
     private void ApplyFilters()
     {
+        var prevId = SelectedAdapter?.Id;
         FilteredAdapters.Clear();
         var query = SearchQuery.Trim();
         var channel = SelectedChannelFilter;
+        var category = SelectedCategoryFilter;
 
         foreach (var adapter in _allAdapters)
         {
+            if (!MatchesCategory(adapter, category))
+            {
+                continue;
+            }
+
             if (!string.Equals(channel, "All", StringComparison.OrdinalIgnoreCase) &&
                 !adapter.Channel.Contains(channel, StringComparison.OrdinalIgnoreCase))
             {
@@ -87,6 +160,26 @@ public sealed partial class WorkstationViewModel : ViewModelBase
         }
 
         IsEmptyState = FilteredAdapters.Count == 0;
+        SelectedAdapter = prevId is not null
+            ? FilteredAdapters.FirstOrDefault(a => string.Equals(a.Id, prevId, StringComparison.Ordinal)) ?? FilteredAdapters.FirstOrDefault()
+            : FilteredAdapters.FirstOrDefault();
+
         StatusMessage = $"Showing {FilteredAdapters.Count} of {_allAdapters.Count} adapter(s).";
+    }
+
+    private static bool MatchesCategory(DesktopAdapterSummary adapter, string category)
+    {
+        if (string.Equals(category, "All", StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
+        if (string.Equals(category, "Offline", StringComparison.OrdinalIgnoreCase))
+        {
+            return adapter.Category == AdapterCategory.Rescue ||
+                   adapter.SupportLevel == SupportLevel.RescueOnly;
+        }
+
+        return string.Equals(adapter.Category.ToString(), category, StringComparison.OrdinalIgnoreCase);
     }
 }

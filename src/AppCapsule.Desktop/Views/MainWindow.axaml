@@ -5,13 +5,13 @@
         x:Class="AppCapsule.Desktop.Views.MainWindow"
         x:DataType="vm:MainWindowViewModel"
         x:CompileBindings="True"
-        Background="{DynamicResource AppSurfaceBg}"
-        Foreground="{DynamicResource AppTextPrimary}"
-        Title="AppCapsule — Workstation Time Machine &amp; Rescue"
-        Width="1220"
-        Height="780"
-        MinWidth="940"
-        MinHeight="640">
+        Title="AppCapsule — Workstation State &amp; Rescue Manager"
+        Width="1280"
+        Height="820"
+        MinWidth="980"
+        MinHeight="660"
+        Background="{DynamicResource AppSurfaceBg}">
+
   <Window.DataTemplates>
     <DataTemplate DataType="{x:Type vm:DashboardViewModel}">
       <views:DashboardView />
@@ -33,37 +33,200 @@
     </DataTemplate>
   </Window.DataTemplates>
 
-  <Grid ColumnDefinitions="240,*" RowDefinitions="*,Auto">
-    <Border Grid.Column="0" Grid.Row="0" Background="{DynamicResource AppSidebarBg}" BorderBrush="{DynamicResource AppBorderBrush}" BorderThickness="0,0,1,0" Padding="16">
-      <DockPanel LastChildFill="False">
-        <StackPanel DockPanel.Dock="Top" Spacing="6">
-          <TextBlock Text="AppCapsule" FontSize="20" FontWeight="Bold" Foreground="{DynamicResource AppTextPrimary}" Margin="4,4,4,12" />
-          <Button Content="Dashboard" Classes="nav-btn" Classes.active="{Binding IsDashboardActive}" Command="{Binding NavigateDashboardCommand}" />
-          <Button Content="Workstation &amp; Adapters" Classes="nav-btn" Classes.active="{Binding IsWorkstationActive}" Command="{Binding NavigateWorkstationCommand}" />
-          <Button Content="Snapshots &amp; Diff" Classes="nav-btn" Classes.active="{Binding IsSnapshotsActive}" Command="{Binding NavigateSnapshotsCommand}" />
-          <Button Content="Restore &amp; Sandbox" Classes="nav-btn" Classes.active="{Binding IsRestoreWizardActive}" Command="{Binding NavigateRestoreWizardCommand}" />
-          <Button Content="Rescue &amp; Learn Tools" Classes="nav-btn" Classes.active="{Binding IsRescueLearnActive}" Command="{Binding NavigateRescueLearnCommand}" />
-          <Button Content="Schedule &amp; Automation" Classes="nav-btn" Classes.active="{Binding IsScheduleActive}" Command="{Binding NavigateScheduleCommand}" />
+  <Grid ColumnDefinitions="256,*">
+    <!-- Left Fluent Navigation Rail -->
+    <Border Grid.Column="0"
+            Background="{DynamicResource AppSidebarBg}"
+            BorderBrush="{DynamicResource AppBorderBrush}"
+            BorderThickness="0,0,1,0"
+            Padding="16,20">
+      <DockPanel LastChildFill="True">
+        <!-- Brand Header -->
+        <StackPanel DockPanel.Dock="Top" Spacing="10" Margin="4,0,4,22">
+          <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
+            <Border Background="{DynamicResource AppAccentSubtleBg}"
+                    BorderBrush="{DynamicResource AppAccentBrush}"
+                    BorderThickness="1"
+                    CornerRadius="10"
+                    Width="36"
+                    Height="36">
+              <PathIcon Data="{StaticResource IconShield}"
+                        Foreground="{DynamicResource AppAccentBrush}"
+                        Width="20"
+                        Height="20"
+                        HorizontalAlignment="Center"
+                        VerticalAlignment="Center" />
+            </Border>
+            <StackPanel VerticalAlignment="Center" Spacing="1">
+              <TextBlock Text="AppCapsule"
+                         FontSize="19"
+                         FontWeight="Bold"
+                         Foreground="{DynamicResource AppTextPrimary}" />
+              <TextBlock Text=".NET 10 • M4"
+                         FontSize="11"
+                         Foreground="{DynamicResource AppTextMuted}" />
+            </StackPanel>
+          </StackPanel>
+
+          <Border Background="{DynamicResource AppCardBg}"
+                  BorderBrush="{DynamicResource AppBorderBrush}"
+                  BorderThickness="1"
+                  CornerRadius="12"
+                  Padding="10,5">
+            <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+              <Ellipse Width="7" Height="7" Fill="{DynamicResource AppSuccessFg}" VerticalAlignment="Center" />
+              <TextBlock Text="{Binding CapabilityPillText}"
+                         FontSize="11"
+                         FontWeight="SemiBold"
+                         Foreground="{DynamicResource AppTextPrimary}"
+                         TextTrimming="CharacterEllipsis" />
+            </StackPanel>
+          </Border>
         </StackPanel>
 
-        <Button DockPanel.Dock="Bottom"
-                Content="{Binding ThemeToggleLabel}"
-                Command="{Binding ToggleThemeCommand}"
-                HorizontalAlignment="Stretch"
-                HorizontalContentAlignment="Center"
-                Padding="10,8" />
+        <!-- Bottom Theme Switcher & Platform Footer -->
+        <StackPanel DockPanel.Dock="Bottom" Spacing="10" Margin="0,16,0,0">
+          <Button Classes="secondary"
+                  Command="{Binding ToggleThemeCommand}"
+                  HorizontalAlignment="Stretch"
+                  HorizontalContentAlignment="Left">
+            <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
+              <PathIcon Data="{StaticResource IconTheme}" Width="15" Height="15" />
+              <TextBlock Text="{Binding ThemeToggleLabel}" VerticalAlignment="Center" />
+            </StackPanel>
+          </Button>
+          <Border Background="{DynamicResource AppCardBg}"
+                  BorderBrush="{DynamicResource AppBorderBrush}"
+                  BorderThickness="1"
+                  CornerRadius="8"
+                  Padding="10,8">
+            <TextBlock Text="{Binding PlatformBanner}"
+                       FontSize="11"
+                       TextWrapping="Wrap"
+                       Foreground="{DynamicResource AppTextMuted}" />
+          </Border>
+        </StackPanel>
+
+        <!-- Navigation Buttons -->
+        <StackPanel Spacing="6">
+          <TextBlock Text="WORKSPACE"
+                     FontSize="10"
+                     FontWeight="SemiBold"
+                     Foreground="{DynamicResource AppTextMuted}"
+                     Margin="10,0,0,4" />
+
+          <Button Classes="nav-btn"
+                  Classes.active="{Binding IsDashboardActive}"
+                  Command="{Binding NavigateDashboardCommand}">
+            <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
+              <PathIcon Data="{StaticResource IconDashboard}" Width="16" Height="16" />
+              <TextBlock Text="Dashboard" VerticalAlignment="Center" />
+            </StackPanel>
+          </Button>
+
+          <Button Classes="nav-btn"
+                  Classes.active="{Binding IsWorkstationActive}"
+                  Command="{Binding NavigateWorkstationCommand}">
+            <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
+              <PathIcon Data="{StaticResource IconAdapters}" Width="16" Height="16" />
+              <TextBlock Text="Workstation &amp; Adapters" VerticalAlignment="Center" />
+            </StackPanel>
+          </Button>
+
+          <Button Classes="nav-btn"
+                  Classes.active="{Binding IsSnapshotsActive}"
+                  Command="{Binding NavigateSnapshotsCommand}">
+            <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
+              <PathIcon Data="{StaticResource IconSnapshots}" Width="16" Height="16" />
+              <TextBlock Text="Snapshots &amp; Diff" VerticalAlignment="Center" />
+            </StackPanel>
+          </Button>
+
+          <TextBlock Text="RECOVERY &amp; AUTOMATION"
+                     FontSize="10"
+                     FontWeight="SemiBold"
+                     Foreground="{DynamicResource AppTextMuted}"
+                     Margin="10,12,0,4" />
+
+          <Button Classes="nav-btn"
+                  Classes.active="{Binding IsRestoreWizardActive}"
+                  Command="{Binding NavigateRestoreWizardCommand}">
+            <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
+              <PathIcon Data="{StaticResource IconRestore}" Width="16" Height="16" />
+              <TextBlock Text="Restore &amp; Sandbox" VerticalAlignment="Center" />
+            </StackPanel>
+          </Button>
+
+          <Button Classes="nav-btn"
+                  Classes.active="{Binding IsRescueLearnActive}"
+                  Command="{Binding NavigateRescueLearnCommand}">
+            <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
+              <PathIcon Data="{StaticResource IconRescue}" Width="16" Height="16" />
+              <TextBlock Text="Rescue &amp; Learn Tools" VerticalAlignment="Center" />
+            </StackPanel>
+          </Button>
+
+          <Button Classes="nav-btn"
+                  Classes.active="{Binding IsScheduleActive}"
+                  Command="{Binding NavigateScheduleCommand}">
+            <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
+              <PathIcon Data="{StaticResource IconSchedule}" Width="16" Height="16" />
+              <TextBlock Text="Schedule &amp; Automation" VerticalAlignment="Center" />
+            </StackPanel>
+          </Button>
+        </StackPanel>
       </DockPanel>
     </Border>
 
-    <ScrollViewer Grid.Column="1" Grid.Row="0" Padding="24" Background="{DynamicResource AppSurfaceBg}">
-      <ContentControl Content="{Binding CurrentView}" />
-    </ScrollViewer>
+    <!-- Main Content Area with Dismissible Top Toast & Status Footer -->
+    <DockPanel Grid.Column="1" LastChildFill="True">
+      <!-- Dismissible Notification Toast Banner -->
+      <Border DockPanel.Dock="Top"
+              IsVisible="{Binding HasToast}"
+              Background="{DynamicResource AppAccentSubtleBg}"
+              BorderBrush="{DynamicResource AppAccentBrush}"
+              BorderThickness="0,0,0,1"
+              Padding="20,10">
+        <Grid ColumnDefinitions="*,Auto">
+          <TextBlock Grid.Column="0"
+                     Text="{Binding ToastMessage}"
+                     Foreground="{DynamicResource AppTextPrimary}"
+                     FontSize="13"
+                     FontWeight="SemiBold"
+                     VerticalAlignment="Center"
+                     TextWrapping="Wrap" />
+          <Button Grid.Column="1"
+                  Content="Dismiss"
+                  Classes="pill"
+                  Command="{Binding DismissToastCommand}"
+                  Margin="12,0,0,0" />
+        </Grid>
+      </Border>
 
-    <Border Grid.Column="0" Grid.ColumnSpan="2" Grid.Row="1" Background="{DynamicResource AppStatusBarBg}" BorderBrush="{DynamicResource AppBorderBrush}" BorderThickness="0,1,0,0" Padding="14,8">
-      <DockPanel>
-        <TextBlock DockPanel.Dock="Left" Text="{Binding PlatformBanner}" Foreground="{DynamicResource AppTextMuted}" FontSize="12" />
-        <TextBlock DockPanel.Dock="Right" Text="{Binding StatusMessage}" Foreground="{DynamicResource AppAccentBrush}" FontSize="12" HorizontalAlignment="Right" />
-      </DockPanel>
-    </Border>
+      <!-- Bottom Status Bar -->
+      <Border DockPanel.Dock="Bottom"
+              Background="{DynamicResource AppStatusBarBg}"
+              BorderBrush="{DynamicResource AppBorderBrush}"
+              BorderThickness="0,1,0,0"
+              Padding="20,9">
+        <Grid ColumnDefinitions="*,Auto">
+          <TextBlock Grid.Column="0"
+                     Text="{Binding CurrentView.StatusMessage}"
+                     FontSize="12"
+                     Foreground="{DynamicResource AppTextMuted}"
+                     TextTrimming="CharacterEllipsis" />
+          <TextBlock Grid.Column="1"
+                     Text="{Binding CurrentView.ErrorMessage}"
+                     FontSize="12"
+                     FontWeight="SemiBold"
+                     Foreground="{DynamicResource AppDangerFg}"
+                     Margin="12,0,0,0" />
+        </Grid>
+      </Border>
+
+      <!-- Active View Host -->
+      <ContentControl Content="{Binding CurrentView}"
+                      Padding="26,24" />
+    </DockPanel>
   </Grid>
 </Window>
