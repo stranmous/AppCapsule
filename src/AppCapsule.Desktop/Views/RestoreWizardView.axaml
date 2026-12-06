@@ -2,74 +2,193 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:vm="using:AppCapsule.Desktop.ViewModels"
              xmlns:eng="using:AppCapsule.Core.Engine"
+             x:Name="Root"
              x:Class="AppCapsule.Desktop.Views.RestoreWizardView"
-             x:Name="RestoreWizardRoot"
              x:DataType="vm:RestoreWizardViewModel"
              x:CompileBindings="True">
-  <StackPanel Spacing="14">
-    <TextBlock Text="Restore &amp; Sandbox Wizard" FontSize="24" FontWeight="SemiBold" Foreground="{DynamicResource AppTextPrimary}" />
-    <ProgressBar IsIndeterminate="True" IsVisible="{Binding IsBusy}" Height="4" />
 
-    <Border IsVisible="{Binding HasError}" Background="{DynamicResource AppDangerBg}" CornerRadius="6" Padding="10">
-      <TextBlock Text="{Binding ErrorMessage}" Foreground="{DynamicResource AppDangerFg}" FontSize="12" TextWrapping="Wrap" />
-    </Border>
+  <ScrollViewer>
+    <StackPanel Spacing="18">
+      <!-- Header -->
+      <Grid ColumnDefinitions="*,Auto">
+        <StackPanel Grid.Column="0" Spacing="4">
+          <TextBlock Text="Restore &amp; Sandbox Wizard"
+                     FontSize="26"
+                     FontWeight="Bold"
+                     Foreground="{DynamicResource AppTextPrimary}" />
+          <TextBlock Text="Select a vault snapshot or external .capsule archive, remap volumes, clear file locks, and verify in Windows Sandbox."
+                     FontSize="13"
+                     Foreground="{DynamicResource AppTextMuted}" />
+        </StackPanel>
+        <Button Grid.Column="1"
+                Classes="danger"
+                Content="Undo Latest Restore"
+                Command="{Binding UndoLatestRestoreCommand}"
+                VerticalAlignment="Center" />
+      </Grid>
 
-    <WrapPanel Orientation="Horizontal">
-      <TextBox PlaceholderText="Snapshot ID or .capsule path..." Text="{Binding TargetSnapshotId}" Width="320" Margin="0,0,8,6" />
-      <Button Content="Inspect Target" Command="{Binding InspectTargetCommand}" Padding="12,6" Margin="0,0,10,6" />
-      <CheckBox Content="Skip Elevated Items" IsChecked="{Binding SkipElevated}" VerticalAlignment="Center" Margin="0,0,10,6" />
-      <CheckBox Content="Install WinGet in Sandbox" IsChecked="{Binding InstallWingetInSandbox}" VerticalAlignment="Center" Margin="0,0,0,6" />
-    </WrapPanel>
-
-    <Border Background="{DynamicResource AppCardBg}" BorderBrush="{DynamicResource AppBorderBrush}" BorderThickness="1" CornerRadius="6" Padding="12">
-      <StackPanel Spacing="4">
-        <TextBlock Text="{Binding ElevationNotice}" Foreground="{DynamicResource AppWarningFg}" FontSize="12" TextWrapping="Wrap" />
-        <TextBlock Text="{Binding SandboxVerdictSummary}" Foreground="{DynamicResource AppAccentBrush}" FontSize="12" TextWrapping="Wrap" />
-      </StackPanel>
-    </Border>
-
-    <TextBlock Text="Volume Remapping" FontSize="16" FontWeight="SemiBold" Foreground="{DynamicResource AppTextPrimary}" />
-    <Border IsVisible="{Binding HasNoVolumeRemaps}" Background="{DynamicResource AppCardBg}" BorderBrush="{DynamicResource AppBorderBrush}" BorderThickness="1" CornerRadius="6" Padding="10">
-      <TextBlock Text="No non-system volumes require remapping." Foreground="{DynamicResource AppTextMuted}" FontSize="12" />
-    </Border>
-    <ItemsControl ItemsSource="{Binding VolumeRemapRows}">
-      <ItemsControl.ItemTemplate>
-        <DataTemplate DataType="{x:Type vm:EditableVolumeRemapViewModel}">
-          <Grid ColumnDefinitions="140,80,*,Auto" ColumnSpacing="8" Margin="0,0,0,6">
-            <TextBlock Grid.Column="0" Text="{Binding Alias}" VerticalAlignment="Center" FontWeight="SemiBold" Foreground="{DynamicResource AppTextPrimary}" />
-            <TextBlock Grid.Column="1" Text="{Binding LastDriveLetter}" VerticalAlignment="Center" Foreground="{DynamicResource AppTextMuted}" />
-            <TextBox Grid.Column="2" PlaceholderText="Target root path (e.g. D:\)" Text="{Binding TargetRootPath}" />
-            <Button Grid.Column="3"
-                    Content="Browse..."
-                    Command="{Binding #RestoreWizardRoot.((vm:RestoreWizardViewModel)DataContext).BrowseVolumeTargetCommand}"
-                    CommandParameter="{Binding}"
-                    Padding="10,6" />
-          </Grid>
-        </DataTemplate>
-      </ItemsControl.ItemTemplate>
-    </ItemsControl>
-
-    <TextBlock Text="Restart Manager Locking Processes" FontSize="16" FontWeight="SemiBold" Foreground="{DynamicResource AppTextPrimary}" />
-    <Border IsVisible="{Binding HasNoLockingProcesses}" Background="{DynamicResource AppCardBg}" BorderBrush="{DynamicResource AppBorderBrush}" BorderThickness="1" CornerRadius="6" Padding="10">
-      <TextBlock Text="No locking processes detected." Foreground="{DynamicResource AppTextMuted}" FontSize="12" />
-    </Border>
-    <ItemsControl ItemsSource="{Binding LockingProcesses}">
-      <ItemsControl.ItemTemplate>
-        <DataTemplate DataType="{x:Type eng:RestoreTargetLockInfo}">
-          <Border Background="{DynamicResource AppDangerBg}" CornerRadius="6" Padding="8" Margin="0,0,0,4">
-            <TextBlock Text="{Binding AppName}" Foreground="{DynamicResource AppDangerFg}" />
+      <!-- Step-by-Step Readiness Indicator Bar -->
+      <Border Classes="card" Padding="14">
+        <WrapPanel Orientation="Horizontal" ItemSpacing="10" LineSpacing="8">
+          <Border Background="{DynamicResource AppSurfaceBg}" BorderBrush="{DynamicResource AppBorderBrush}" BorderThickness="1" CornerRadius="14" Padding="12,5">
+            <StackPanel Orientation="Horizontal" Spacing="6">
+              <Ellipse Width="8" Height="8" Fill="{DynamicResource AppSuccessFg}" IsVisible="{Binding IsTargetReady}" VerticalAlignment="Center" />
+              <Ellipse Width="8" Height="8" Fill="{DynamicResource AppWarningFg}" IsVisible="{Binding !IsTargetReady}" VerticalAlignment="Center" />
+              <TextBlock Text="1. Target Snapshot" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource AppTextPrimary}" />
+            </StackPanel>
           </Border>
-        </DataTemplate>
-      </ItemsControl.ItemTemplate>
-    </ItemsControl>
 
-    <StackPanel Orientation="Horizontal" Spacing="10">
-      <Button Content="Close Locking Apps" Command="{Binding CloseLockingAppsCommand}" Padding="12,8" />
-      <Button Content="Test in Windows Sandbox" Command="{Binding TestInSandboxCommand}" Padding="12,8" />
-      <Button Content="Apply Restore" Command="{Binding ApplyRestoreCommand}" IsEnabled="{Binding CanApplyRestore}" Padding="12,8" />
-      <Button Content="Undo Latest Restore" Command="{Binding UndoLatestRestoreCommand}" Padding="12,8" />
+          <Border Background="{DynamicResource AppSurfaceBg}" BorderBrush="{DynamicResource AppBorderBrush}" BorderThickness="1" CornerRadius="14" Padding="12,5">
+            <StackPanel Orientation="Horizontal" Spacing="6">
+              <Ellipse Width="8" Height="8" Fill="{DynamicResource AppSuccessFg}" IsVisible="{Binding IsVolumesReady}" VerticalAlignment="Center" />
+              <Ellipse Width="8" Height="8" Fill="{DynamicResource AppWarningFg}" IsVisible="{Binding !IsVolumesReady}" VerticalAlignment="Center" />
+              <TextBlock Text="2. Volume Mappings" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource AppTextPrimary}" />
+            </StackPanel>
+          </Border>
+
+          <Border Background="{DynamicResource AppSurfaceBg}" BorderBrush="{DynamicResource AppBorderBrush}" BorderThickness="1" CornerRadius="14" Padding="12,5">
+            <StackPanel Orientation="Horizontal" Spacing="6">
+              <Ellipse Width="8" Height="8" Fill="{DynamicResource AppSuccessFg}" IsVisible="{Binding IsLocksReady}" VerticalAlignment="Center" />
+              <Ellipse Width="8" Height="8" Fill="{DynamicResource AppDangerFg}" IsVisible="{Binding !IsLocksReady}" VerticalAlignment="Center" />
+              <TextBlock Text="3. File Locks Clear" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource AppTextPrimary}" />
+            </StackPanel>
+          </Border>
+
+          <Border Background="{DynamicResource AppSurfaceBg}" BorderBrush="{DynamicResource AppBorderBrush}" BorderThickness="1" CornerRadius="14" Padding="12,5">
+            <StackPanel Orientation="Horizontal" Spacing="6">
+              <Ellipse Width="8" Height="8" Fill="{DynamicResource AppAccentBrush}" VerticalAlignment="Center" />
+              <TextBlock Text="4. Sandbox / Apply" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource AppTextPrimary}" />
+            </StackPanel>
+          </Border>
+        </WrapPanel>
+      </Border>
+
+      <!-- Step 1: Target Snapshot Picker + Manual Capsule Path -->
+      <Border Classes="card">
+        <StackPanel Spacing="12">
+          <Grid ColumnDefinitions="*,Auto">
+            <TextBlock Grid.Column="0" Text="1. Select Target Snapshot or Capsule" FontSize="16" FontWeight="SemiBold" Foreground="{DynamicResource AppTextPrimary}" />
+            <Button Grid.Column="1" Classes="pill" Content="Refresh Snapshots" Command="{Binding RefreshSnapshotsCommand}" />
+          </Grid>
+
+          <Grid ColumnDefinitions="*,*" ColumnSpacing="12">
+            <StackPanel Grid.Column="0" Spacing="4">
+              <TextBlock Text="Vault Snapshot Picker" FontSize="11" Foreground="{DynamicResource AppTextMuted}" />
+              <ComboBox ItemsSource="{Binding AvailableSnapshots}"
+                        SelectedItem="{Binding SelectedAvailableSnapshot}"
+                        HorizontalAlignment="Stretch">
+                <ComboBox.ItemTemplate>
+                  <DataTemplate x:DataType="vm:SnapshotTimelineItem">
+                    <TextBlock Text="{Binding PickerDisplay}" />
+                  </DataTemplate>
+                </ComboBox.ItemTemplate>
+              </ComboBox>
+            </StackPanel>
+
+            <StackPanel Grid.Column="1" Spacing="4">
+              <TextBlock Text="Snapshot ID or External .capsule Path" FontSize="11" Foreground="{DynamicResource AppTextMuted}" />
+              <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8">
+                <TextBox Grid.Column="0"
+                         Text="{Binding TargetSnapshotId}"
+                         PlaceholderText="Snapshot ID or C:\path\to\backup.capsule" />
+                <Button Grid.Column="1" Classes="secondary" Content="Browse..." Command="{Binding BrowseCapsulePathCommand}" />
+                <Button Grid.Column="2" Classes="primary" Content="Inspect Plan" Command="{Binding InspectTargetCommand}" />
+              </Grid>
+            </StackPanel>
+          </Grid>
+
+          <WrapPanel Orientation="Horizontal" ItemSpacing="16" LineSpacing="6">
+            <TextBlock Text="{Binding PlannedFileOperations, StringFormat='Planned file ops: {0}'}" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource AppAccentBrush}" />
+            <TextBlock Text="{Binding PlannedRegistryOperations, StringFormat='Planned registry ops: {0}'}" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource AppAccentBrush}" />
+            <TextBlock Text="{Binding ElevationNotice}" FontSize="12" Foreground="{DynamicResource AppTextMuted}" />
+          </WrapPanel>
+        </StackPanel>
+      </Border>
+
+      <!-- Step 2 & 3: Volumes + Locks -->
+      <Grid ColumnDefinitions="*,*" ColumnSpacing="14">
+        <Border Grid.Column="0" Classes="card">
+          <StackPanel Spacing="10">
+            <TextBlock Text="2. Volume Remapping" FontSize="15" FontWeight="SemiBold" Foreground="{DynamicResource AppTextPrimary}" />
+            <Border IsVisible="{Binding HasNoVolumeRemaps}" Background="{DynamicResource AppSubtleBg}" CornerRadius="8" Padding="12">
+              <TextBlock Text="No custom volume remaps required for this snapshot." FontSize="12" Foreground="{DynamicResource AppTextMuted}" />
+            </Border>
+            <ItemsControl ItemsSource="{Binding VolumeRemapRows}">
+              <ItemsControl.ItemTemplate>
+                <DataTemplate x:DataType="vm:EditableVolumeRemapViewModel">
+                  <Grid ColumnDefinitions="110,*,Auto" ColumnSpacing="8" Margin="0,0,0,8">
+                    <StackPanel Grid.Column="0" VerticalAlignment="Center">
+                      <TextBlock Text="{Binding Alias}" FontWeight="SemiBold" FontSize="12" Foreground="{DynamicResource AppTextPrimary}" />
+                      <TextBlock Text="{Binding LastDriveLetter}" FontSize="11" Foreground="{DynamicResource AppTextMuted}" />
+                    </StackPanel>
+                    <TextBox Grid.Column="1" Text="{Binding TargetRootPath}" PlaceholderText="e.g. E:\" />
+                    <Button Grid.Column="2"
+                            Classes="secondary"
+                            Content="Browse..."
+                            Command="{Binding #Root.((vm:RestoreWizardViewModel)DataContext).BrowseVolumeTargetCommand}"
+                            CommandParameter="{Binding}" />
+                  </Grid>
+                </DataTemplate>
+              </ItemsControl.ItemTemplate>
+            </ItemsControl>
+          </StackPanel>
+        </Border>
+
+        <Border Grid.Column="1" Classes="card">
+          <StackPanel Spacing="10">
+            <Grid ColumnDefinitions="*,Auto">
+              <TextBlock Grid.Column="0" Text="3. Restart Manager File Locks" FontSize="15" FontWeight="SemiBold" Foreground="{DynamicResource AppTextPrimary}" />
+              <Button Grid.Column="1"
+                      Classes="danger"
+                      Content="Close Locking Apps"
+                      IsVisible="{Binding HasLockingProcesses}"
+                      Command="{Binding CloseLockingAppsCommand}" />
+            </Grid>
+
+            <Border IsVisible="{Binding HasNoLockingProcesses}" Background="{DynamicResource AppSuccessBg}" CornerRadius="8" Padding="12">
+              <TextBlock Text="No running processes are locking restore targets." FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource AppSuccessFg}" />
+            </Border>
+
+            <ItemsControl ItemsSource="{Binding LockingProcesses}">
+              <ItemsControl.ItemTemplate>
+                <DataTemplate x:DataType="eng:RestoreTargetLockInfo">
+                  <Border Background="{DynamicResource AppDangerBg}" CornerRadius="6" Padding="10,6" Margin="0,0,0,6">
+                    <StackPanel Spacing="2">
+                      <TextBlock Text="{Binding AppName}" FontWeight="SemiBold" FontSize="12" Foreground="{DynamicResource AppDangerFg}" />
+                      <TextBlock Text="{Binding LockedPath}" FontSize="11" FontFamily="Consolas, monospace" Foreground="{DynamicResource AppTextPrimary}" TextTrimming="CharacterEllipsis" />
+                    </StackPanel>
+                  </Border>
+                </DataTemplate>
+              </ItemsControl.ItemTemplate>
+            </ItemsControl>
+          </StackPanel>
+        </Border>
+      </Grid>
+
+      <!-- Step 4: Sandbox & Transactional Apply -->
+      <Border Classes="card">
+        <StackPanel Spacing="12">
+          <TextBlock Text="4. Execute Restore or Verify in Windows Sandbox" FontSize="16" FontWeight="SemiBold" Foreground="{DynamicResource AppTextPrimary}" />
+          <WrapPanel Orientation="Horizontal" ItemSpacing="16" LineSpacing="8">
+            <CheckBox Content="Skip elevated items (HKLM / hosts / System PATH)" IsChecked="{Binding SkipElevated}" />
+            <CheckBox Content="Install Winget inside Windows Sandbox" IsChecked="{Binding InstallWingetInSandbox}" />
+          </WrapPanel>
+
+          <StackPanel Orientation="Horizontal" Spacing="10">
+            <Button Classes="primary"
+                    Content="Apply Restore"
+                    IsEnabled="{Binding CanApplyRestore}"
+                    Command="{Binding ApplyRestoreCommand}" />
+            <Button Classes="secondary"
+                    Content="Test in Windows Sandbox"
+                    Command="{Binding TestInSandboxCommand}" />
+          </StackPanel>
+
+          <Border Background="{DynamicResource AppSurfaceBg}" BorderBrush="{DynamicResource AppBorderBrush}" BorderThickness="1" CornerRadius="8" Padding="12">
+            <TextBlock Text="{Binding SandboxVerdictSummary}" FontSize="12" TextWrapping="Wrap" Foreground="{DynamicResource AppTextMuted}" />
+          </Border>
+        </StackPanel>
+      </Border>
     </StackPanel>
-
-    <TextBlock Text="{Binding StatusMessage}" Foreground="{DynamicResource AppTextMuted}" FontSize="12" TextWrapping="Wrap" />
-  </StackPanel>
+  </ScrollViewer>
 </UserControl>

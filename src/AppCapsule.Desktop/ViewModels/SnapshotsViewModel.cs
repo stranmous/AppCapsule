@@ -8,7 +8,7 @@ using CommunityToolkit.Mvvm.Input;
 namespace AppCapsule.Desktop.ViewModels;
 
 /// <summary>
-/// Formatted display wrapper for a <see cref="SnapshotRecord"/> in the Snapshots timeline.
+/// Formatted display wrapper for a <see cref="SnapshotRecord"/> in the Snapshots timeline &amp; pickers.
 /// </summary>
 public sealed record SnapshotTimelineItem(SnapshotRecord Record)
 {
@@ -18,6 +18,7 @@ public sealed record SnapshotTimelineItem(SnapshotRecord Record)
     public string CreatedUtcDisplay => Record.CreatedUtc.ToUniversalTime().ToString("yyyy-MM-dd HH:mm 'UTC'", CultureInfo.InvariantCulture);
     public string LabelDisplay => string.IsNullOrWhiteSpace(Record.Label) ? "(unlabeled)" : Record.Label;
     public string SizeSummary => FormatBytes(Record.TotalRawBytes) + " raw / " + FormatBytes(Record.TotalStoredBytes) + " stored";
+    public string PickerDisplay => $"{SnapshotId} • {Kind} • {CreatedUtcDisplay}";
 
     private static string FormatBytes(long bytes) => bytes switch
     {
@@ -28,18 +29,21 @@ public sealed record SnapshotTimelineItem(SnapshotRecord Record)
 }
 
 /// <summary>
-/// Snapshots &amp; Semantic Diff view model providing formatted timeline management, pin toggles,
-/// retention GC dry-run previews, inline <c>.capsule</c> / <c>git-dir</c> export, and noise-filtered
-/// semantic diffs (Spec §8.9).
+/// Interactive Snapshots &amp; Semantic Diff view model providing timeline cards, pin toggles,
+/// GC preview, Export Studio (segmented Capsule/Git-Dir), diff path search filter, summary counts,
+/// and one-click Open in Restore jump (Spec §8.9).
 /// </summary>
 public sealed partial class SnapshotsViewModel : ViewModelBase
 {
     private readonly IDesktopVaultService _vaultService;
     private readonly IDesktopPlatformBridge _platformBridge;
+    private readonly Func<string, bool, Task>? _openRestoreAction;
+    private readonly List<DesktopDiffRow> _allDiffRows = [];
 
     public ObservableCollection<SnapshotRecord> Snapshots { get; } = [];
     public ObservableCollection<SnapshotTimelineItem> TimelineItems { get; } = [];
     public ObservableCollection<DesktopDiffRow> DiffRows { get; } = [];
+    public ObservableCollection<DesktopDiffRow> FilteredDiffRows { get; } = [];
     public IReadOnlyList<DesktopExportFormat> ExportFormats { get; } = [DesktopExportFormat.Capsule, DesktopExportFormat.GitDir];
 
     [ObservableProperty]
@@ -56,6 +60,21 @@ public sealed partial class SnapshotsViewModel : ViewModelBase
 
     [ObservableProperty]
     private bool _includeNoise;
+
+    [ObservableProperty]
+    private string _diffSearchQuery = string.Empty;
+
+    [ObservableProperty]
+    private int _addedDiffCount;
+
+    [ObservableProperty]
+    private int _modifiedDiffCount;
+
+    [ObservableProperty]
+    private int _removedDiffCount;
+
+    [ObservableProperty]
+    private int _noiseDiffCount;
 
     [ObservableProperty]
     private int _gcKeepLast = 10;
@@ -85,14 +104,17 @@ public sealed partial class SnapshotsViewModel : ViewModelBase
     private bool _hasNoDiffRows = true;
 
     public bool IsCapsuleExportFormat => SelectedExportFormat == DesktopExportFormat.Capsule;
+    public bool IsGitDirExportFormat => SelectedExportFormat == DesktopExportFormat.GitDir;
 
     public SnapshotsViewModel(
         IDesktopVaultService vaultService,
-        IDesktopPlatformBridge? platformBridge = null)
+        IDesktopPlatformBridge? platformBridge = null,
+        Func<string, bool, Task>? openRestoreAction = null)
     {
         ArgumentNullException.ThrowIfNull(vaultService);
         _vaultService = vaultService;
         _platformBridge = platformBridge ?? new CrossPlatformDesktopBridge();
+        _openRestoreAction = openRestoreAction;
     }
 
     partial void OnSelectedTimelineItemAChanged(SnapshotTimelineItem? value)
@@ -111,8 +133,19 @@ public sealed partial class SnapshotsViewModel : ViewModelBase
         }
     }
 
-    partial void OnSelectedExportFormatChanged(DesktopExportFormat value) =>
+    partial void OnSelectedExportFormatChanged(DesktopExportFormat value)
+    {
         OnPropertyChanged(nameof(IsCapsuleExportFormat));
+        OnPropertyChanged(nameof(IsGitDirExportFormat));
+    }
+
+    partial void OnDiffSearchQueryChanged(string value) => ApplyDiffFilter();
+
+    [RelayCommand]
+    public void SelectCapsuleFormat() => SelectedExportFormat = DesktopExportFormat.Capsule;
+
+    [RelayCommand]
+    public void SelectGitDirFormat() => SelectedExportFormat = DesktopExportFormat.GitDir;
 
     [RelayCommand]
     public Task RefreshAsync(CancellationToken ct = default) => RunSafeAsync(async token =>
@@ -132,6 +165,49 @@ public sealed partial class SnapshotsViewModel : ViewModelBase
         SelectedTimelineItemA = TimelineItems.Count > 1 ? TimelineItems[1] : SelectedTimelineItemB;
         HasNoSnapshots = Snapshots.Count == 0;
         StatusMessage = $"Loaded {Snapshots.Count} snapshot(s).";
+    }, ct);
+
+    /// <summary>
+    /// Selects a snapshot by ID as Target B (and picks the next older snapshot as Baseline A) and runs diff.
+    /// </summary>
+    public async Task FocusSnapshotAndDiffAsync(string snapshotId, CancellationToken ct = default)
+    {
+        if (TimelineItems.Count == 0)
+        {
+            await RefreshAsync(ct).ConfigureAwait(false);
+        }
+
+        var idx = -1;
+        for (var i = 0; i < TimelineItems.Count; i++)
+        {
+            if (string.Equals(TimelineItems[i].SnapshotId, snapshotId, StringComparison.OrdinalIgnoreCase))
+            {
+                idx = i;
+                break;
+            }
+        }
+
+        if (idx >= 0)
+        {
+            SelectedTimelineItemB = TimelineItems[idx];
+            SelectedSnapshotB = TimelineItems[idx].Record;
+            var baselineIdx = idx + 1 < TimelineItems.Count ? idx + 1 : idx;
+            SelectedTimelineItemA = TimelineItems[baselineIdx];
+            SelectedSnapshotA = TimelineItems[baselineIdx].Record;
+            await ComputeDiffAsync(ct).ConfigureAwait(false);
+        }
+    }
+
+    [RelayCommand]
+    public Task OpenSelectedInRestoreAsync(SnapshotTimelineItem? item, CancellationToken ct = default) => RunSafeAsync(async _ =>
+    {
+        var targetId = item?.SnapshotId ?? SelectedTimelineItemB?.SnapshotId ?? SelectedSnapshotB?.SnapshotId;
+        if (string.IsNullOrWhiteSpace(targetId) || _openRestoreAction is null)
+        {
+            return;
+        }
+
+        await _openRestoreAction(targetId, false).ConfigureAwait(false);
     }, ct);
 
     [RelayCommand]
@@ -206,14 +282,22 @@ public sealed partial class SnapshotsViewModel : ViewModelBase
             IncludeNoise,
             token).ConfigureAwait(false);
 
+        _allDiffRows.Clear();
+        _allDiffRows.AddRange(rows);
+
         DiffRows.Clear();
         foreach (var row in rows)
         {
             DiffRows.Add(row);
         }
 
-        HasNoDiffRows = DiffRows.Count == 0;
-        StatusMessage = $"Diff '{SelectedSnapshotA.SnapshotId}' -> '{SelectedSnapshotB.SnapshotId}': {DiffRows.Count} change(s) (IncludeNoise={IncludeNoise}).";
+        AddedDiffCount = rows.Count(static r => r.IsAdded);
+        ModifiedDiffCount = rows.Count(static r => r.IsModified);
+        RemovedDiffCount = rows.Count(static r => r.IsRemoved);
+        NoiseDiffCount = rows.Count(static r => r.IsNoise);
+
+        ApplyDiffFilter();
+        StatusMessage = $"Diff '{SelectedSnapshotA.SnapshotId}' -> '{SelectedSnapshotB.SnapshotId}': {_allDiffRows.Count} change(s) (IncludeNoise={IncludeNoise}).";
     }, ct);
 
     [RelayCommand]
@@ -263,4 +347,26 @@ public sealed partial class SnapshotsViewModel : ViewModelBase
             ErrorMessage = result.Message;
         }
     }, ct);
+
+    private void ApplyDiffFilter()
+    {
+        FilteredDiffRows.Clear();
+        var query = DiffSearchQuery.Trim();
+
+        foreach (var row in _allDiffRows)
+        {
+            if (!string.IsNullOrEmpty(query) &&
+                !row.LogicalPath.Contains(query, StringComparison.OrdinalIgnoreCase) &&
+                !row.AdapterId.Contains(query, StringComparison.OrdinalIgnoreCase) &&
+                !row.Detail.Contains(query, StringComparison.OrdinalIgnoreCase) &&
+                !row.ChangeKind.Contains(query, StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
+            FilteredDiffRows.Add(row);
+        }
+
+        HasNoDiffRows = FilteredDiffRows.Count == 0;
+    }
 }

@@ -7,14 +7,16 @@ using CommunityToolkit.Mvvm.Input;
 namespace AppCapsule.Desktop.ViewModels;
 
 /// <summary>
-/// Root shell view model hosting the 6 sidebar views, Dark/Light theme toggle,
-/// active navigation indicators, and lazy first-visit data auto-loading (Spec §8.9).
+/// Root shell view model hosting the 6 sidebar views, cross-view jump actions,
+/// Dark/Light theme toggle, capability status pills, dismissible top toast banner,
+/// and lazy first-visit data auto-loading (Spec §8.9).
 /// </summary>
 public sealed partial class MainWindowViewModel : ViewModelBase
 {
     private bool _dashboardLoaded;
     private bool _workstationLoaded;
     private bool _snapshotsLoaded;
+    private bool _restoreSnapshotsLoaded;
     private bool _scheduleLoaded;
 
     public DashboardViewModel Dashboard { get; }
@@ -34,8 +36,18 @@ public sealed partial class MainWindowViewModel : ViewModelBase
     private string _platformBanner;
 
     [ObservableProperty]
+    private string _capabilityPillText;
+
+    [ObservableProperty]
     private bool _isDarkTheme = true;
 
+    [ObservableProperty]
+    private string? _toastMessage;
+
+    [ObservableProperty]
+    private bool _isToastError;
+
+    public bool HasToast => !string.IsNullOrWhiteSpace(ToastMessage);
     public string ThemeToggleLabel => IsDarkTheme ? "Light Theme" : "Dark Theme";
 
     public bool IsDashboardActive => ActiveSection == DesktopNavSection.Dashboard;
@@ -52,15 +64,26 @@ public sealed partial class MainWindowViewModel : ViewModelBase
         ArgumentNullException.ThrowIfNull(vaultService);
         ArgumentNullException.ThrowIfNull(platformBridge);
 
-        Dashboard = new DashboardViewModel(vaultService);
+        Dashboard = new DashboardViewModel(
+            vaultService,
+            navigateAction: Navigate,
+            openDiffAction: id => JumpToSnapshotDiffAsync(id),
+            openRestoreAction: (id, sandbox) => JumpToSnapshotRestoreAsync(id, sandbox));
         Workstation = new WorkstationViewModel(vaultService);
-        Snapshots = new SnapshotsViewModel(vaultService, platformBridge);
+        Snapshots = new SnapshotsViewModel(
+            vaultService,
+            platformBridge,
+            openRestoreAction: (id, sandbox) => JumpToSnapshotRestoreAsync(id, sandbox));
         RestoreWizard = new RestoreWizardViewModel(vaultService, platformBridge);
         RescueLearn = new RescueLearnViewModel(vaultService, platformBridge);
         Schedule = new ScheduleViewModel(platformBridge);
 
         _currentView = Dashboard;
-        _platformBanner = platformBridge.GetCapabilities().PlatformSummary;
+        var caps = platformBridge.GetCapabilities();
+        _platformBanner = caps.PlatformSummary;
+        _capabilityPillText = caps.IsWindowsSandboxAvailable
+            ? (caps.IsElevated ? "Sandbox Ready • Admin" : "Sandbox Ready • Standard")
+            : (caps.IsWindows ? "Windows • Standard" : "Cross-Platform Preview");
         StatusMessage = "Ready";
     }
 
@@ -83,6 +106,22 @@ public sealed partial class MainWindowViewModel : ViewModelBase
         }
     }
 
+    partial void OnToastMessageChanged(string? value) => OnPropertyChanged(nameof(HasToast));
+
+    [RelayCommand]
+    public void DismissToast()
+    {
+        ToastMessage = null;
+        IsToastError = false;
+    }
+
+    public void ShowToast(string message, bool isError = false)
+    {
+        ToastMessage = message;
+        IsToastError = isError;
+        StatusMessage = message;
+    }
+
     /// <summary>
     /// Triggered on <c>MainWindow.Opened</c> to load live dashboard state immediately on startup.
     /// </summary>
@@ -101,24 +140,14 @@ public sealed partial class MainWindowViewModel : ViewModelBase
     public void ToggleTheme()
     {
         IsDarkTheme = !IsDarkTheme;
-        StatusMessage = IsDarkTheme ? "Switched to Dark theme." : "Switched to Light theme.";
+        ShowToast(IsDarkTheme ? "Switched to Dark theme." : "Switched to Light theme.");
     }
 
     [RelayCommand]
     public void Navigate(DesktopNavSection section)
     {
         ActiveSection = section;
-        CurrentView = section switch
-        {
-            DesktopNavSection.Dashboard => Dashboard,
-            DesktopNavSection.Workstation => Workstation,
-            DesktopNavSection.Snapshots => Snapshots,
-            DesktopNavSection.RestoreWizard => RestoreWizard,
-            DesktopNavSection.RescueLearn => RescueLearn,
-            DesktopNavSection.Schedule => Schedule,
-            _ => Dashboard
-        };
-
+        CurrentView = ResolveViewModel(section);
         _ = TriggerLazyLoadForSectionAsync(section);
     }
 
@@ -128,18 +157,46 @@ public sealed partial class MainWindowViewModel : ViewModelBase
     public async Task NavigateAndLoadAsync(DesktopNavSection section, CancellationToken ct = default)
     {
         ActiveSection = section;
-        CurrentView = section switch
-        {
-            DesktopNavSection.Dashboard => Dashboard,
-            DesktopNavSection.Workstation => Workstation,
-            DesktopNavSection.Snapshots => Snapshots,
-            DesktopNavSection.RestoreWizard => RestoreWizard,
-            DesktopNavSection.RescueLearn => RescueLearn,
-            DesktopNavSection.Schedule => Schedule,
-            _ => Dashboard
-        };
-
+        CurrentView = ResolveViewModel(section);
         await TriggerLazyLoadForSectionAsync(section, ct).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Jumps from Dashboard directly to Snapshots &amp; Diff pre-focused on <paramref name="snapshotId"/>.
+    /// </summary>
+    public async Task JumpToSnapshotDiffAsync(string snapshotId, CancellationToken ct = default)
+    {
+        ActiveSection = DesktopNavSection.Snapshots;
+        CurrentView = Snapshots;
+        _snapshotsLoaded = true;
+        await Snapshots.FocusSnapshotAndDiffAsync(snapshotId, ct).ConfigureAwait(false);
+        ShowToast($"Opened semantic diff for snapshot '{snapshotId}'.");
+    }
+
+    /// <summary>
+    /// Jumps from Dashboard or Snapshots directly to Restore &amp; Sandbox Wizard pre-populated with <paramref name="snapshotId"/>.
+    /// </summary>
+    public async Task JumpToSnapshotRestoreAsync(string snapshotId, bool autoRunSandbox = false, CancellationToken ct = default)
+    {
+        ActiveSection = DesktopNavSection.RestoreWizard;
+        CurrentView = RestoreWizard;
+        RestoreWizard.TargetSnapshotId = snapshotId;
+        if (!_restoreSnapshotsLoaded)
+        {
+            _restoreSnapshotsLoaded = true;
+            await RestoreWizard.RefreshSnapshotsAsync(ct).ConfigureAwait(false);
+        }
+
+        await RestoreWizard.InspectTargetAsync(ct).ConfigureAwait(false);
+        if (autoRunSandbox)
+        {
+            await RestoreWizard.TestInSandboxAsync(ct).ConfigureAwait(false);
+            ShowToast($"Sandbox check finished for '{snapshotId}'.");
+        }
+        else
+        {
+            ShowToast($"Loaded snapshot '{snapshotId}' into Restore Wizard.");
+        }
     }
 
     [RelayCommand]
@@ -160,6 +217,17 @@ public sealed partial class MainWindowViewModel : ViewModelBase
     [RelayCommand]
     public void NavigateSchedule() => Navigate(DesktopNavSection.Schedule);
 
+    private ViewModelBase ResolveViewModel(DesktopNavSection section) => section switch
+    {
+        DesktopNavSection.Dashboard => Dashboard,
+        DesktopNavSection.Workstation => Workstation,
+        DesktopNavSection.Snapshots => Snapshots,
+        DesktopNavSection.RestoreWizard => RestoreWizard,
+        DesktopNavSection.RescueLearn => RescueLearn,
+        DesktopNavSection.Schedule => Schedule,
+        _ => Dashboard
+    };
+
     private async Task TriggerLazyLoadForSectionAsync(DesktopNavSection section, CancellationToken ct = default)
     {
         switch (section)
@@ -177,6 +245,11 @@ public sealed partial class MainWindowViewModel : ViewModelBase
             case DesktopNavSection.Snapshots when !_snapshotsLoaded:
                 _snapshotsLoaded = true;
                 await Snapshots.RefreshAsync(ct).ConfigureAwait(false);
+                break;
+
+            case DesktopNavSection.RestoreWizard when !_restoreSnapshotsLoaded:
+                _restoreSnapshotsLoaded = true;
+                await RestoreWizard.RefreshSnapshotsAsync(ct).ConfigureAwait(false);
                 break;
 
             case DesktopNavSection.Schedule when !_scheduleLoaded:
