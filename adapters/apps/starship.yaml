@@ -1,0 +1,40 @@
+schemaVersion: 1
+id: starship
+name: Starship Prompt
+version: "1.0.0"
+category: dev
+supportLevel: verified
+requiresElevation: false
+
+channels:
+  win32:
+    detect:
+      wingetId: Starship.Starship
+      paths:
+        - "%USERPROFILE%/.config/starship.toml"
+        - "%APPDATA%/starship.toml"
+  scoop:
+    detect:
+      paths: ["%USERPROFILE%/scoop/apps/starship/current"]
+    rootOverride: "%USERPROFILE%/.config"
+  portable:
+    detect:
+      paths: ["%USERPROFILE%/.config/starship.toml"]
+
+items:
+  - id: xdg-config
+    type: file-glob
+    restoreMode: replace
+    path: "%USERPROFILE%/.config/starship.toml"
+    rewritePaths: true
+    allowLargeAssets: false
+
+  - id: appdata-config
+    type: file-glob
+    restoreMode: replace
+    path: "%APPDATA%/starship.toml"
+    rewritePaths: true
+    allowLargeAssets: false
+
+postRestoreNotes:
+  - "Ensure a Nerd Font is installed and your PowerShell/shell profile initializes 'starship init'."

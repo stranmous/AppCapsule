@@ -1,0 +1,49 @@
+schemaVersion: 1
+id: flow-launcher
+name: Flow Launcher
+version: "1.0.0"
+category: utility
+supportLevel: verified
+processesToClose: ["Flow.Launcher.exe"]
+requiresElevation: false
+
+channels:
+  win32:
+    detect:
+      wingetId: Flow-Launcher.Flow-Launcher
+      paths: ["%APPDATA%/FlowLauncher/Settings"]
+  scoop:
+    detect:
+      paths: ["%USERPROFILE%/scoop/apps/flow-launcher/current/UserData/Settings"]
+    rootOverride: "%USERPROFILE%/scoop/apps/flow-launcher/current/UserData/Settings"
+  portable:
+    detect:
+      paths: ["%LOCALAPPDATA%/FlowLauncher/UserData/Settings"]
+    rootOverride: "%LOCALAPPDATA%/FlowLauncher/UserData/Settings"
+
+items:
+  - id: core-settings
+    type: json-subset
+    restoreMode: merge
+    path: "%APPDATA%/FlowLauncher/Settings/Settings.json"
+    rewritePaths: true
+
+  - id: plugin-settings
+    type: file-glob
+    restoreMode: replace
+    path: "%APPDATA%/FlowLauncher/Settings"
+    include:
+      - "**/*.json"
+    exclude:
+      - "Settings.json"
+      - "**/Logs/**"
+      - "**/Cache/**"
+      - "**/QueryHistory.json"
+      - "**/TopMostRecord.json"
+      - "**/*Token*"
+      - "**/*Secret*"
+    rewritePaths: true
+    allowLargeAssets: false
+
+postRestoreNotes:
+  - "Reinstall any third-party Flow Launcher plugins and re-enter plugin API keys if scrubbed."

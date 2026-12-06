@@ -1,0 +1,50 @@
+schemaVersion: 1
+id: wezterm
+name: WezTerm
+version: "1.0.0"
+category: dev
+supportLevel: verified
+processesToClose: ["wezterm-gui.exe"]
+requiresElevation: false
+
+channels:
+  win32:
+    detect:
+      wingetId: wez.wezterm
+      paths:
+        - "%USERPROFILE%/.wezterm.lua"
+        - "%USERPROFILE%/.config/wezterm"
+  scoop:
+    detect:
+      paths: ["%USERPROFILE%/scoop/apps/wezterm/current"]
+    rootOverride: "%USERPROFILE%/.config/wezterm"
+  portable:
+    detect:
+      paths:
+        - "%USERPROFILE%/.wezterm.lua"
+        - "%USERPROFILE%/.config/wezterm"
+
+items:
+  - id: root-lua
+    type: file-glob
+    restoreMode: replace
+    path: "%USERPROFILE%/.wezterm.lua"
+    rewritePaths: true
+    allowLargeAssets: false
+
+  - id: xdg-config
+    type: file-glob
+    restoreMode: replace
+    path: "%USERPROFILE%/.config/wezterm"
+    include:
+      - "**/*.lua"
+      - "**/*.toml"
+    exclude:
+      - "**/*.log"
+      - "**/*.tmp"
+      - "**/cache/**"
+    rewritePaths: true
+    allowLargeAssets: false
+
+postRestoreNotes:
+  - "Verify fonts, color schemes, and default_prog shell paths referenced in .wezterm.lua are installed."

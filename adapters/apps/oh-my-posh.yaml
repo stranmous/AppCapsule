@@ -1,0 +1,44 @@
+schemaVersion: 1
+id: oh-my-posh
+name: Oh My Posh
+version: "1.0.0"
+category: dev
+supportLevel: verified
+requiresElevation: false
+
+channels:
+  win32:
+    detect:
+      wingetId: JanDeDobbeleer.OhMyPosh
+      paths: ["%LOCALAPPDATA%/oh-my-posh"]
+  msix:
+    detect:
+      wingetId: XP8K0HKJFRXGCK
+      packageFamilyName: "JanDeDobbeleer.OhMyPosh_8wekyb3d8bbwe"
+      paths: ["%LOCALAPPDATA%/oh-my-posh"]
+    rootOverride: "%LOCALAPPDATA%/oh-my-posh"
+  scoop:
+    detect:
+      paths: ["%USERPROFILE%/scoop/apps/oh-my-posh/current"]
+    rootOverride: "%LOCALAPPDATA%/oh-my-posh"
+
+items:
+  - id: themes-and-configs
+    type: file-glob
+    restoreMode: replace
+    path: "%LOCALAPPDATA%/oh-my-posh"
+    include:
+      - "*.omp.json"
+      - "*.omp.yaml"
+      - "*.omp.toml"
+      - "themes/**/*"
+    exclude:
+      - "**/cache/**"
+      - "**/*.cache"
+      - "**/*.log"
+      - "**/*.tmp"
+    rewritePaths: true
+    allowLargeAssets: false
+
+postRestoreNotes:
+  - "Ensure your Nerd Font and shell profile 'oh-my-posh init' invocation point to the restored theme path."
