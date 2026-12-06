@@ -2,6 +2,7 @@ using AppCapsule.Core.Adapters;
 using AppCapsule.Core.Engine;
 using AppCapsule.Core.Sources;
 using AppCapsule.Core.Vault;
+using AppCapsule.Core.Vault.Archive;
 using Microsoft.Data.Sqlite;
 
 namespace AppCapsule.Desktop.Services;
@@ -9,7 +10,8 @@ namespace AppCapsule.Desktop.Services;
 /// <summary>
 /// Application service facade connecting Desktop ViewModels to <c>AppCapsule.Core</c>
 /// (<see cref="VaultRepository"/>, <see cref="BlobStore"/>, <see cref="AdapterLoader"/>,
-/// <see cref="SemanticDiffEngine"/>, <see cref="VaultGarbageCollector"/>, <see cref="OfflineDriveSource"/>).
+/// <see cref="VaultGarbageCollector"/>, <see cref="CapsuleArchiveService"/>, <see cref="GitDirExporter"/>,
+/// and <see cref="OfflineDriveSource"/>).
 /// </summary>
 public interface IDesktopVaultService
 {
@@ -24,6 +26,8 @@ public interface IDesktopVaultService
     Task SetSnapshotPinnedAsync(string snapshotId, bool pinned, CancellationToken ct = default);
 
     Task<VaultGcResult> PreviewGarbageCollectionAsync(VaultGcOptions options, CancellationToken ct = default);
+
+    Task<DesktopOperationStatus> ExportSnapshotAsync(DesktopSnapshotExportRequest request, CancellationToken ct = default);
 
     Task<IReadOnlyList<DesktopDiffRow>> ComputeSemanticDiffAsync(
         string snapshotIdA,
@@ -70,6 +74,8 @@ public sealed class DefaultDesktopVaultService : IDesktopVaultService
     private readonly VaultRepository _repository;
     private readonly BlobStore _blobStore;
     private readonly VaultGarbageCollector _gc;
+    private readonly CapsuleArchiveService _archiveService = new();
+    private readonly GitDirExporter _gitDirExporter = new();
     private readonly AdapterLoader _adapterLoader = new();
     private readonly RescueReportGenerator _rescueReportGenerator = new();
     private readonly IDesktopPlatformBridge _platformBridge;
@@ -167,6 +173,82 @@ public sealed class DefaultDesktopVaultService : IDesktopVaultService
     {
         ArgumentNullException.ThrowIfNull(options);
         return _gc.CollectAsync(options with { DryRun = true }, ct);
+    }
+
+    public async Task<DesktopOperationStatus> ExportSnapshotAsync(
+        DesktopSnapshotExportRequest request,
+        CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        if (string.IsNullOrWhiteSpace(request.SnapshotId))
+        {
+            return new DesktopOperationStatus(false, "Select a snapshot to export.");
+        }
+
+        if (string.IsNullOrWhiteSpace(request.OutputPath))
+        {
+            return new DesktopOperationStatus(false, "Specify an export output path.");
+        }
+
+        await _repository.InitializeAsync(ct).ConfigureAwait(false);
+        var bundle = await _repository.GetSnapshotAsync(request.SnapshotId.Trim(), ct).ConfigureAwait(false);
+        if (bundle is null)
+        {
+            return new DesktopOperationStatus(false, $"Snapshot '{request.SnapshotId}' was not found in the vault.");
+        }
+
+        var outputPath = request.OutputPath.Trim();
+
+        if (request.Format == DesktopExportFormat.GitDir)
+        {
+            var gitResult = await _gitDirExporter.ExportAsync(bundle, _repository, _blobStore, outputPath, ct: ct)
+                .ConfigureAwait(false);
+            return new DesktopOperationStatus(
+                true,
+                $"Exported {gitResult.ExportedEntryCount} entry/entries to git-dir '{gitResult.OutputDirectory}'.");
+        }
+
+        var targetCapsulePath = Directory.Exists(outputPath)
+            ? Path.Combine(outputPath, $"{bundle.Snapshot.SnapshotId}.capsule")
+            : (outputPath.EndsWith(".capsule", StringComparison.OrdinalIgnoreCase) ? outputPath : outputPath + ".capsule");
+
+        if (request.Encrypt)
+        {
+            if (string.IsNullOrEmpty(request.Passphrase))
+            {
+                return new DesktopOperationStatus(false, "Enter a passphrase to export an encrypted .capsule archive.");
+            }
+
+            using var credentials = ArchiveCredentials.FromPassword(request.Passphrase);
+            var exportOptions = new CapsuleExportOptions
+            {
+                Encryption = new ArchiveEncryptionOptions { Credentials = credentials }
+            };
+
+            var encResult = await _archiveService.ExportAsync(
+                bundle,
+                _repository,
+                _blobStore,
+                targetCapsulePath,
+                exportOptions,
+                ct).ConfigureAwait(false);
+
+            return new DesktopOperationStatus(
+                true,
+                $"Exported encrypted APPCAP01 archive ({encResult.EntryCount} entries, {encResult.ArchiveSizeBytes} B) to '{encResult.OutputPath}'.");
+        }
+
+        var plainResult = await _archiveService.ExportAsync(
+            bundle,
+            _repository,
+            _blobStore,
+            targetCapsulePath,
+            options: null,
+            ct).ConfigureAwait(false);
+
+        return new DesktopOperationStatus(
+            true,
+            $"Exported .capsule archive ({plainResult.EntryCount} entries, {plainResult.ArchiveSizeBytes} B) to '{plainResult.OutputPath}'.");
     }
 
     public async Task<IReadOnlyList<DesktopDiffRow>> ComputeSemanticDiffAsync(
@@ -282,7 +364,7 @@ public sealed class DefaultDesktopVaultService : IDesktopVaultService
 
         return Task.FromResult(new DesktopOperationStatus(
             Succeeded: false,
-            Message: $"Restore apply for '{snapshotId}' requires the Windows IRestoreTarget bridge (wired in M4-01B)."));
+            Message: $"Restore apply for '{snapshotId}' requires the Windows IRestoreTarget bridge."));
     }
 
     public Task<DesktopOperationStatus> UndoLatestRestoreAsync(CancellationToken ct = default)
@@ -295,7 +377,7 @@ public sealed class DefaultDesktopVaultService : IDesktopVaultService
 
         return Task.FromResult(new DesktopOperationStatus(
             Succeeded: false,
-            Message: "Transactional undo requires the Windows IRestoreTarget bridge (wired in M4-01B)."));
+            Message: "Transactional undo requires the Windows IRestoreTarget bridge."));
     }
 
     public Task<DesktopOperationStatus> TriggerQuickCaptureAsync(string? profileName = null, CancellationToken ct = default)
@@ -308,7 +390,7 @@ public sealed class DefaultDesktopVaultService : IDesktopVaultService
 
         return Task.FromResult(new DesktopOperationStatus(
             Succeeded: false,
-            Message: "Live capture requires LiveWindowsSource (wired in M4-01B)."));
+            Message: "Live capture requires LiveWindowsSource on Windows."));
     }
 
     public Task<DesktopOperationStatus> TriggerQuickScanAsync(CancellationToken ct = default)

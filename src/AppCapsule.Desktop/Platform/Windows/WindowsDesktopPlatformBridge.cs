@@ -15,6 +15,7 @@ using AppCapsule.Windows;
 using AppCapsule.Windows.Ipc;
 using AppCapsule.Windows.Learn;
 using AppCapsule.Windows.Sandbox;
+using AppCapsule.Windows.Scheduling;
 using AppCapsule.Windows.Security;
 using Avalonia;
 using Avalonia.Controls.ApplicationLifetimes;
@@ -28,7 +29,7 @@ namespace AppCapsule.Desktop.Platform.Windows;
 /// wiring <c>AppCapsule.Desktop</c> to Restart Manager, Windows Sandbox (<c>.wsb</c>),
 /// UAC <c>--elevated-worker</c> IPC, live capture/restore/undo, Learn App recording, and Avalonia storage pickers.
 /// </summary>
-public sealed class WindowsDesktopPlatformBridge : IDesktopPlatformBridge, IDesktopVaultOperationsBridge
+public sealed class WindowsDesktopPlatformBridge : IDesktopPlatformBridge, IDesktopVaultOperationsBridge, IDesktopScheduleBridge
 {
     private readonly VaultPaths _vaultPaths;
     private readonly string _builtInAdaptersDir;
@@ -46,6 +47,8 @@ public sealed class WindowsDesktopPlatformBridge : IDesktopPlatformBridge, IDesk
     private readonly WindowsLearnService _learnService;
     private readonly WindowsSandboxVerificationService _sandboxService;
     private readonly Func<SandboxAvailabilityStatus> _sandboxAvailabilityProbe;
+    private readonly WindowsTaskSchedulerService _schedulerService;
+    private readonly Func<string, CancellationToken, Task<bool>> _isTaskRegisteredAsync;
     private readonly string? _capsuleExecutablePath;
     private readonly TimeSpan _defaultLearnDuration;
     private readonly bool _hasInjectedEtwRecorder;
@@ -62,7 +65,9 @@ public sealed class WindowsDesktopPlatformBridge : IDesktopPlatformBridge, IDesk
         ILearnSessionRecorder? standardLearnRecorder = null,
         ILearnSessionRecorder? etwLearnRecorder = null,
         TimeSpan? defaultLearnDuration = null,
-        IReadOnlyDictionary<string, ICustomAdapterHook>? hooks = null)
+        IReadOnlyDictionary<string, ICustomAdapterHook>? hooks = null,
+        WindowsTaskSchedulerService? taskSchedulerService = null,
+        Func<string, CancellationToken, Task<bool>>? isTaskRegisteredAsync = null)
     {
         _vaultPaths = vaultPaths ?? VaultPaths.Default();
         _builtInAdaptersDir = string.IsNullOrWhiteSpace(builtInAdaptersDir)
@@ -109,6 +114,8 @@ public sealed class WindowsDesktopPlatformBridge : IDesktopPlatformBridge, IDesk
             _capsuleExecutablePath);
 
         _defaultLearnDuration = defaultLearnDuration ?? TimeSpan.FromSeconds(5);
+        _schedulerService = taskSchedulerService ?? new WindowsTaskSchedulerService();
+        _isTaskRegisteredAsync = isTaskRegisteredAsync ?? QueryTaskExistsAsync;
     }
 
     public DesktopPlatformCapabilities GetCapabilities()
@@ -435,6 +442,99 @@ public sealed class WindowsDesktopPlatformBridge : IDesktopPlatformBridge, IDesk
         return result.Status == RestoreExecutionStatus.RolledBack
             ? new DesktopOperationStatus(true, $"Rolled back transaction '{result.TxId}' cleanly.")
             : new DesktopOperationStatus(false, result.Errors.Count > 0 ? string.Join("; ", result.Errors) : $"Rollback status: {result.Status}");
+    }
+
+    public async Task<IReadOnlyList<DesktopScheduleStatus>> GetScheduleStatusAsync(CancellationToken ct = default)
+    {
+        ct.ThrowIfCancellationRequested();
+        var driftEnabled = await _isTaskRegisteredAsync(WindowsTaskSchedulerService.DriftCheckTaskName, ct).ConfigureAwait(false);
+        var autoEnabled = await _isTaskRegisteredAsync(WindowsTaskSchedulerService.AutoSnapshotTaskName, ct).ConfigureAwait(false);
+
+        return
+        [
+            new DesktopScheduleStatus(
+                TaskName: WindowsTaskSchedulerService.DriftCheckTaskName,
+                Kind: DesktopScheduleTaskKind.DriftCheck,
+                IsEnabled: driftEnabled,
+                IntervalHours: 24,
+                ProfileName: null,
+                StatusSummary: driftEnabled ? "Registered in Windows Task Scheduler" : "Not scheduled"),
+            new DesktopScheduleStatus(
+                TaskName: WindowsTaskSchedulerService.AutoSnapshotTaskName,
+                Kind: DesktopScheduleTaskKind.AutoSnapshot,
+                IsEnabled: autoEnabled,
+                IntervalHours: 24,
+                ProfileName: null,
+                StatusSummary: autoEnabled ? "Registered in Windows Task Scheduler" : "Not scheduled")
+        ];
+    }
+
+    public async Task<DesktopScheduleStatus> ConfigureScheduleAsync(
+        DesktopScheduleRequest request,
+        CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        ct.ThrowIfCancellationRequested();
+
+        var mode = request.Kind == DesktopScheduleTaskKind.DriftCheck
+            ? ScheduleMode.DriftCheck
+            : ScheduleMode.AutoSnapshot;
+
+        var result = await _schedulerService.ConfigureAsync(
+            new ScheduleOptions
+            {
+                Mode = mode,
+                IntervalHours = request.IntervalHours,
+                Enable = request.Enable,
+                CapsuleExecutablePath = _capsuleExecutablePath,
+                VaultRoot = _vaultPaths.Root,
+                ProfileName = request.ProfileName
+            },
+            ct).ConfigureAwait(false);
+
+        if (!result.Succeeded)
+        {
+            throw new InvalidOperationException(result.Message);
+        }
+
+        return new DesktopScheduleStatus(
+            TaskName: result.TaskName,
+            Kind: request.Kind,
+            IsEnabled: result.Enabled,
+            IntervalHours: result.IntervalHours,
+            ProfileName: string.IsNullOrWhiteSpace(request.ProfileName) ? null : request.ProfileName.Trim(),
+            StatusSummary: result.Message);
+    }
+
+    private static async Task<bool> QueryTaskExistsAsync(string taskName, CancellationToken ct)
+    {
+        try
+        {
+            using var process = new Process
+            {
+                StartInfo = new ProcessStartInfo
+                {
+                    FileName = "schtasks.exe",
+                    Arguments = $"/query /tn \"{taskName}\"",
+                    UseShellExecute = false,
+                    RedirectStandardOutput = true,
+                    RedirectStandardError = true,
+                    CreateNoWindow = true
+                }
+            };
+
+            if (!process.Start())
+            {
+                return false;
+            }
+
+            await process.WaitForExitAsync(ct).ConfigureAwait(false);
+            return process.ExitCode == 0;
+        }
+        catch
+        {
+            return false;
+        }
     }
 
     private async Task<LearnDraftResult> RunElevatedEtwLearnOverPipeAsync(

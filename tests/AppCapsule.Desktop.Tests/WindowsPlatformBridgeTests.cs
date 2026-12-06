@@ -10,6 +10,7 @@ using AppCapsule.Desktop.Services;
 using AppCapsule.Windows;
 using AppCapsule.Windows.Learn;
 using AppCapsule.Windows.Sandbox;
+using AppCapsule.Windows.Scheduling;
 using Microsoft.Data.Sqlite;
 
 namespace AppCapsule.Desktop.Tests;
@@ -160,6 +161,46 @@ public sealed class WindowsPlatformBridgeTests : IDisposable
         var learnDraft = await bridge.RunLearnSessionAsync("NoteApp", null, LearnRecordingMode.StandardFileSystemWatcher, ct);
         Assert.True(learnDraft.Validation.IsValid);
         Assert.Contains("schemaVersion: 1", learnDraft.YamlText);
+    }
+
+    [Fact]
+    public async Task ScheduleBridge_ConfigureAndQuery_RoutesThroughWindowsTaskSchedulerService()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var vaultDir = Path.Combine(_tempRoot, "sched-vault");
+        var adaptersDir = Path.Combine(_tempRoot, "sched-adapters");
+        var fakeExe = Path.Combine(_tempRoot, "capsule.exe");
+        Directory.CreateDirectory(adaptersDir);
+        await File.WriteAllTextAsync(fakeExe, "stub", ct);
+
+        var registered = false;
+        var scheduler = new WindowsTaskSchedulerService((_, args, _) =>
+        {
+            registered = args.Contains("/create", StringComparison.OrdinalIgnoreCase);
+            return Task.FromResult(new CliExecutionResult(0, "SUCCESS", string.Empty, false));
+        });
+
+        var bridge = new WindowsDesktopPlatformBridge(
+            vaultPaths: new VaultPaths(vaultDir),
+            builtInAdaptersDir: adaptersDir,
+            capsuleExecutablePath: fakeExe,
+            taskSchedulerService: scheduler,
+            isTaskRegisteredAsync: (name, _) => Task.FromResult(
+                registered && string.Equals(name, WindowsTaskSchedulerService.DriftCheckTaskName, StringComparison.Ordinal)));
+
+        var initial = await bridge.GetScheduleStatusAsync(ct);
+        Assert.Equal(2, initial.Count);
+        Assert.All(initial, s => Assert.False(s.IsEnabled));
+
+        var enabled = await bridge.ConfigureScheduleAsync(
+            new DesktopScheduleRequest(DesktopScheduleTaskKind.DriftCheck, Enable: true, IntervalHours: 12, ProfileName: "Dev"),
+            ct);
+        Assert.True(enabled.IsEnabled);
+        Assert.Equal(12, enabled.IntervalHours);
+
+        var afterEnable = await bridge.GetScheduleStatusAsync(ct);
+        Assert.True(afterEnable.Single(s => s.Kind == DesktopScheduleTaskKind.DriftCheck).IsEnabled);
+        Assert.False(afterEnable.Single(s => s.Kind == DesktopScheduleTaskKind.AutoSnapshot).IsEnabled);
     }
 
     private sealed class TempLiveSource(string userDir, string appData, string localAppData) : ICaptureSource

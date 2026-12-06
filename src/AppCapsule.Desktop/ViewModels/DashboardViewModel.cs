@@ -47,62 +47,53 @@ public sealed partial class DashboardViewModel : ViewModelBase
     }
 
     [RelayCommand]
-    public async Task RefreshAsync(CancellationToken ct = default)
+    public Task RefreshAsync(CancellationToken ct = default) => RunSafeAsync(async token =>
     {
-        IsBusy = true;
-        try
-        {
-            var data = await _vaultService.LoadDashboardAsync(ActiveProfile, ct).ConfigureAwait(false);
-            ActiveProfile = data.ActiveProfile;
-            LastSnapshotId = data.LastSnapshotId ?? "-";
-            LastSnapshotDisplay = data.LastSnapshotUtc is { } utc
-                ? utc.ToUniversalTime().ToString("yyyy-MM-dd HH:mm 'UTC'", CultureInfo.InvariantCulture)
-                : "No snapshots yet";
-            TotalSnapshots = data.TotalSnapshots;
-            DeduplicationRatioPercent = data.DeduplicationRatioPercent;
-            DeduplicationRatioDisplay = string.Create(CultureInfo.InvariantCulture, $"{data.DeduplicationRatioPercent:F1}%");
-            DriftChangeCount = data.DriftChangeCount;
-            DriftBadgeText = data.DriftBadgeText;
-            HasDrift = data.DriftChangeCount > 0;
-            StatusMessage = $"Vault loaded ({TotalSnapshots} snapshot(s)).";
-        }
-        finally
-        {
-            IsBusy = false;
-        }
-    }
+        var data = await _vaultService.LoadDashboardAsync(ActiveProfile, token).ConfigureAwait(false);
+        ActiveProfile = data.ActiveProfile;
+        LastSnapshotId = data.LastSnapshotId ?? "-";
+        LastSnapshotDisplay = data.LastSnapshotUtc is { } utc
+            ? utc.ToUniversalTime().ToString("yyyy-MM-dd HH:mm 'UTC'", CultureInfo.InvariantCulture)
+            : "No snapshots yet";
+        TotalSnapshots = data.TotalSnapshots;
+        DeduplicationRatioPercent = data.DeduplicationRatioPercent;
+        DeduplicationRatioDisplay = string.Create(CultureInfo.InvariantCulture, $"{data.DeduplicationRatioPercent:F1}%");
+        DriftChangeCount = data.DriftChangeCount;
+        DriftBadgeText = data.DriftBadgeText;
+        HasDrift = data.DriftChangeCount > 0;
+        StatusMessage = $"Vault loaded ({TotalSnapshots} snapshot(s)).";
+    }, ct);
 
     [RelayCommand]
-    public async Task QuickCaptureAsync(CancellationToken ct = default)
+    public Task QuickCaptureAsync(CancellationToken ct = default) => RunSafeAsync(async token =>
     {
-        IsBusy = true;
-        try
+        var result = await _vaultService.TriggerQuickCaptureAsync(ActiveProfile, token).ConfigureAwait(false);
+        StatusMessage = result.Message;
+        if (!result.Succeeded)
         {
-            var result = await _vaultService.TriggerQuickCaptureAsync(ActiveProfile, ct).ConfigureAwait(false);
-            StatusMessage = result.Message;
-            if (result.Succeeded)
-            {
-                await RefreshAsync(ct).ConfigureAwait(false);
-            }
+            ErrorMessage = result.Message;
+            return;
         }
-        finally
-        {
-            IsBusy = false;
-        }
-    }
+
+        var data = await _vaultService.LoadDashboardAsync(ActiveProfile, token).ConfigureAwait(false);
+        ActiveProfile = data.ActiveProfile;
+        LastSnapshotId = data.LastSnapshotId ?? "-";
+        LastSnapshotDisplay = data.LastSnapshotUtc is { } utc
+            ? utc.ToUniversalTime().ToString("yyyy-MM-dd HH:mm 'UTC'", CultureInfo.InvariantCulture)
+            : "No snapshots yet";
+        TotalSnapshots = data.TotalSnapshots;
+        DeduplicationRatioPercent = data.DeduplicationRatioPercent;
+        DeduplicationRatioDisplay = string.Create(CultureInfo.InvariantCulture, $"{data.DeduplicationRatioPercent:F1}%");
+    }, ct);
 
     [RelayCommand]
-    public async Task QuickScanAsync(CancellationToken ct = default)
+    public Task QuickScanAsync(CancellationToken ct = default) => RunSafeAsync(async token =>
     {
-        IsBusy = true;
-        try
+        var result = await _vaultService.TriggerQuickScanAsync(token).ConfigureAwait(false);
+        StatusMessage = result.Message;
+        if (!result.Succeeded)
         {
-            var result = await _vaultService.TriggerQuickScanAsync(ct).ConfigureAwait(false);
-            StatusMessage = result.Message;
+            ErrorMessage = result.Message;
         }
-        finally
-        {
-            IsBusy = false;
-        }
-    }
+    }, ct);
 }

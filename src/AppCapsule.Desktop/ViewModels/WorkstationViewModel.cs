@@ -7,7 +7,7 @@ namespace AppCapsule.Desktop.ViewModels;
 
 /// <summary>
 /// Workstation &amp; Adapters view model displaying detected adapters with channel pills,
-/// support tiers, live search filtering, and profile selection (Spec §8.9).
+/// support tiers, live search filtering, empty-state flags, and profile selection (Spec §8.9).
 /// </summary>
 public sealed partial class WorkstationViewModel : ViewModelBase
 {
@@ -27,6 +27,9 @@ public sealed partial class WorkstationViewModel : ViewModelBase
     [ObservableProperty]
     private string _selectedChannelFilter = "All";
 
+    [ObservableProperty]
+    private bool _isEmptyState = true;
+
     public WorkstationViewModel(IDesktopVaultService vaultService)
     {
         ArgumentNullException.ThrowIfNull(vaultService);
@@ -38,34 +41,25 @@ public sealed partial class WorkstationViewModel : ViewModelBase
     partial void OnSelectedChannelFilterChanged(string value) => ApplyFilters();
 
     [RelayCommand]
-    public async Task RefreshAsync(CancellationToken ct = default)
+    public Task RefreshAsync(CancellationToken ct = default) => RunSafeAsync(async token =>
     {
-        IsBusy = true;
-        try
+        var profileNames = await _vaultService.LoadProfileNamesAsync(token).ConfigureAwait(false);
+        Profiles.Clear();
+        foreach (var profile in profileNames)
         {
-            var profileNames = await _vaultService.LoadProfileNamesAsync(ct).ConfigureAwait(false);
-            Profiles.Clear();
-            foreach (var profile in profileNames)
-            {
-                Profiles.Add(profile);
-            }
-
-            if (!Profiles.Contains(SelectedProfile) && Profiles.Count > 0)
-            {
-                SelectedProfile = Profiles[0];
-            }
-
-            var adapters = await _vaultService.LoadAdaptersAsync(SelectedProfile, ct).ConfigureAwait(false);
-            _allAdapters.Clear();
-            _allAdapters.AddRange(adapters);
-            ApplyFilters();
-            StatusMessage = $"Showing {FilteredAdapters.Count} of {_allAdapters.Count} adapter(s).";
+            Profiles.Add(profile);
         }
-        finally
+
+        if (!Profiles.Contains(SelectedProfile) && Profiles.Count > 0)
         {
-            IsBusy = false;
+            SelectedProfile = Profiles[0];
         }
-    }
+
+        var adapters = await _vaultService.LoadAdaptersAsync(SelectedProfile, token).ConfigureAwait(false);
+        _allAdapters.Clear();
+        _allAdapters.AddRange(adapters);
+        ApplyFilters();
+    }, ct);
 
     private void ApplyFilters()
     {
@@ -92,6 +86,7 @@ public sealed partial class WorkstationViewModel : ViewModelBase
             FilteredAdapters.Add(adapter);
         }
 
+        IsEmptyState = FilteredAdapters.Count == 0;
         StatusMessage = $"Showing {FilteredAdapters.Count} of {_allAdapters.Count} adapter(s).";
     }
 }

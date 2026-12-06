@@ -1,0 +1,59 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:AppCapsule.Desktop.ViewModels"
+             x:Class="AppCapsule.Desktop.Views.ScheduleView"
+             x:DataType="vm:ScheduleViewModel"
+             x:CompileBindings="True">
+  <StackPanel Spacing="18">
+    <DockPanel>
+      <TextBlock DockPanel.Dock="Left" Text="Schedule &amp; Automation" FontSize="24" FontWeight="SemiBold" Foreground="{DynamicResource AppTextPrimary}" />
+      <Button DockPanel.Dock="Right" Content="Refresh Status" Command="{Binding RefreshCommand}" Padding="12,6" HorizontalAlignment="Right" />
+    </DockPanel>
+
+    <ProgressBar IsIndeterminate="True" IsVisible="{Binding IsBusy}" Height="4" />
+
+    <Border IsVisible="{Binding HasError}" Background="{DynamicResource AppDangerBg}" CornerRadius="6" Padding="10">
+      <TextBlock Text="{Binding ErrorMessage}" Foreground="{DynamicResource AppDangerFg}" FontSize="12" TextWrapping="Wrap" />
+    </Border>
+
+    <Border Background="{DynamicResource AppCardBg}" BorderBrush="{DynamicResource AppBorderBrush}" BorderThickness="1" CornerRadius="8" Padding="16">
+      <StackPanel Spacing="10">
+        <StackPanel Orientation="Horizontal" Spacing="10">
+          <TextBlock Text="Passive Drift Monitor (\AppCapsule\DriftCheck)" FontSize="16" FontWeight="SemiBold" Foreground="{DynamicResource AppTextPrimary}" />
+          <Border IsVisible="{Binding DriftCheckEnabled}" Background="{DynamicResource AppSuccessBg}" CornerRadius="4" Padding="6,2">
+            <TextBlock Text="ENABLED" FontSize="10" FontWeight="Bold" Foreground="{DynamicResource AppSuccessFg}" />
+          </Border>
+        </StackPanel>
+        <TextBlock Text="{Binding DriftCheckStatus}" Foreground="{DynamicResource AppTextMuted}" FontSize="12" TextWrapping="Wrap" />
+        <WrapPanel Orientation="Horizontal">
+          <TextBlock Text="Interval (1–168 hrs):" VerticalAlignment="Center" Margin="0,0,8,6" Foreground="{DynamicResource AppTextPrimary}" />
+          <TextBox Text="{Binding DriftCheckIntervalHours}" Width="80" Margin="0,0,12,6" />
+          <TextBox PlaceholderText="Profile name (optional)" Text="{Binding DriftCheckProfile}" Width="200" Margin="0,0,12,6" />
+          <Button Content="Enable Drift Check" Command="{Binding EnableDriftCheckCommand}" Padding="12,6" Margin="0,0,8,6" />
+          <Button Content="Disable" Command="{Binding DisableDriftCheckCommand}" Padding="12,6" Margin="0,0,0,6" />
+        </WrapPanel>
+      </StackPanel>
+    </Border>
+
+    <Border Background="{DynamicResource AppCardBg}" BorderBrush="{DynamicResource AppBorderBrush}" BorderThickness="1" CornerRadius="8" Padding="16">
+      <StackPanel Spacing="10">
+        <StackPanel Orientation="Horizontal" Spacing="10">
+          <TextBlock Text="Automated Snapshots (\AppCapsule\AutoSnapshot)" FontSize="16" FontWeight="SemiBold" Foreground="{DynamicResource AppTextPrimary}" />
+          <Border IsVisible="{Binding AutoSnapshotEnabled}" Background="{DynamicResource AppSuccessBg}" CornerRadius="4" Padding="6,2">
+            <TextBlock Text="ENABLED" FontSize="10" FontWeight="Bold" Foreground="{DynamicResource AppSuccessFg}" />
+          </Border>
+        </StackPanel>
+        <TextBlock Text="{Binding AutoSnapshotStatus}" Foreground="{DynamicResource AppTextMuted}" FontSize="12" TextWrapping="Wrap" />
+        <WrapPanel Orientation="Horizontal">
+          <TextBlock Text="Interval (1–168 hrs):" VerticalAlignment="Center" Margin="0,0,8,6" Foreground="{DynamicResource AppTextPrimary}" />
+          <TextBox Text="{Binding AutoSnapshotIntervalHours}" Width="80" Margin="0,0,12,6" />
+          <TextBox PlaceholderText="Profile name (optional)" Text="{Binding AutoSnapshotProfile}" Width="200" Margin="0,0,12,6" />
+          <Button Content="Enable Auto-Snapshot" Command="{Binding EnableAutoSnapshotCommand}" Padding="12,6" Margin="0,0,8,6" />
+          <Button Content="Disable" Command="{Binding DisableAutoSnapshotCommand}" Padding="12,6" Margin="0,0,0,6" />
+        </WrapPanel>
+      </StackPanel>
+    </Border>
+
+    <TextBlock Text="{Binding StatusMessage}" Foreground="{DynamicResource AppTextMuted}" FontSize="12" TextWrapping="Wrap" />
+  </StackPanel>
+</UserControl>
