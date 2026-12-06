@@ -301,6 +301,45 @@ public sealed class WindowsSandboxRunnerTests : IDisposable
         Assert.False(File.Exists(observedKeyfilePath));
     }
 
+    [Fact]
+    public async Task WindowsSandboxProcessRunner_ContinuesPollingAfterMsixStubExit0_WhenCompanionSessionIsActive()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var root = Path.Combine(_tempRoot, "msix-stub-handoff");
+        var layout = SandboxWorkspaceLayout.CreateUnder(root);
+        Directory.CreateDirectory(layout.RoInputDir);
+        Directory.CreateDirectory(layout.RwOutputDir);
+        await File.WriteAllTextAsync(layout.WsbFilePath, "<Configuration />", ct);
+
+        var polls = 0;
+        var cleanupCalled = false;
+        var runner = new WindowsSandboxProcessRunner(
+            pollInterval: TimeSpan.FromMilliseconds(25),
+            availabilityCheck: () => new SandboxAvailabilityStatus(
+                true,
+                Path.Combine(Environment.SystemDirectory, "attrib.exe"),
+                "Professional",
+                null),
+            isCompanionSessionActive: () =>
+            {
+                polls++;
+                if (polls == 3)
+                {
+                    File.WriteAllText(layout.ReportJsonPath, "{\"passed\":true,\"undoVerified\":true}");
+                }
+
+                return polls < 4;
+            },
+            cleanupCompanionProcesses: () => cleanupCalled = true);
+
+        var result = await runner.RunAsync(layout, TimeSpan.FromSeconds(10), ct);
+
+        Assert.False(result.TimedOut);
+        Assert.Equal(0, result.ExitCode);
+        Assert.True(polls >= 3);
+        Assert.True(cleanupCalled);
+    }
+
     private static async Task<int> ParseWithWindowsPowerShell51Async(string scriptPath, CancellationToken ct)
     {
         var escaped = scriptPath.Replace("'", "''", StringComparison.Ordinal);
