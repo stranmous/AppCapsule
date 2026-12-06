@@ -28,6 +28,8 @@ jobs:
 
       - name: Verify Full Test Suite & Core AOT
         shell: pwsh
+        env:
+          NO_COLOR: "1"
         run: |
           dotnet test AppCapsule.slnx
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

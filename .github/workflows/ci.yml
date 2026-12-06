@@ -43,4 +43,6 @@ jobs:
         run: dotnet build AppCapsule.slnx
 
       - name: Run Full Test Suite
+        env:
+          NO_COLOR: "1"
         run: dotnet test AppCapsule.slnx --no-build
