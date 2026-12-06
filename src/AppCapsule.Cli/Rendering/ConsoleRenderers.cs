@@ -733,6 +733,12 @@ internal static class ConsoleRenderers
                 errorConsole.MarkupLine(
                     $"  [red]-[/] [[{Markup.Escape(failure.AdapterId)}]] {Markup.Escape(failure.Target)}: {Markup.Escape(failure.Reason)}");
             }
+
+            if (!string.IsNullOrWhiteSpace(report.LogExcerpt))
+            {
+                errorConsole.MarkupLine("[grey]Sandbox Log Excerpt:[/]");
+                errorConsole.WriteLine(report.LogExcerpt.Trim());
+            }
         }
     }
 

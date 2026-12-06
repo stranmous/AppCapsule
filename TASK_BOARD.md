@@ -47,3 +47,4 @@ Active coordination board for **AppCapsule** Milestones 2–4 and Milestone 1 po
 | **M4-02A** | Portfolio `README.md`, `docs/README.md`, and `docs/architecture.md` alignment across M1–M4 | `cloud` | PR #14 (`cloud/M4-02A-portfolio-docs`) | `Done` | `Cloud` |
 | **M4-03** | Desktop UI polish, Dark/Light theme switcher, inline snapshot export, `ScheduleView`, `IDesktopScheduleBridge`, and live GUI visual audit | `cloud` + `antigravity` | PR #15 (`cloud/M4-03-desktop-ui-polish`) | `Done` | `Cloud` + `Local` |
 | **M4-04** | Built-in adapter catalog expansion (+8 dev/utility app adapters -> 30 total) + round-trip & secret-scrub tests | `cloud` | PR #16 (`cloud/M4-04-adapter-expansion`) | `Done` | `Cloud` |
+| **M4-05S** | Windows 11 24H2+ MSIX `WindowsSandbox.exe` companion-process handoff fix + `LogExcerpt` CLI failure output | `antigravity` | `antigravity/M4-05S-sandbox-live-fix` | `Done` | `Local` |
