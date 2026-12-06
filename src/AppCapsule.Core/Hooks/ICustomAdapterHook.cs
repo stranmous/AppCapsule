@@ -27,3 +27,18 @@ public interface ICustomAdapterHook
         IReadOnlyDictionary<string, string> volumeRoots,
         CancellationToken ct);
 }
+
+/// <summary>
+/// Optional extension of <see cref="ICustomAdapterHook"/> supporting explicit opt-in
+/// capture of DPAPI-protected raw private keys (<c>--include-private-keys</c>).
+/// </summary>
+public interface IPrivateKeyAwareCustomHook : ICustomAdapterHook
+{
+    Task<PrimitiveCaptureResult> CaptureAsync(
+        AdapterManifest manifest,
+        AdapterItem item,
+        ICaptureSource source,
+        TokenizationContext tokenization,
+        bool includePrivateKeys,
+        CancellationToken ct);
+}

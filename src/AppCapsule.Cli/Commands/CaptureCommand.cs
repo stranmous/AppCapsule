@@ -6,7 +6,7 @@ using AppCapsule.Core.Vault;
 namespace AppCapsule.Cli.Commands;
 
 /// <summary>
-/// Implements <c>capsule capture [--profile &lt;name&gt;] [--apps a,b] [--label "..."] [--pin]</c>.
+/// Implements <c>capsule capture [--profile &lt;name&gt;] [--apps a,b] [--label "..."] [--pin] [--include-private-keys]</c>.
 /// </summary>
 internal static class CaptureCommand
 {
@@ -31,13 +31,18 @@ internal static class CaptureCommand
         {
             Description = "Pin snapshot so GC retention pruning preserves it."
         };
+        var includePrivateKeysOption = new Option<bool>("--include-private-keys")
+        {
+            Description = "Protect and store raw SSH private keys at rest in the vault using Windows DPAPI (CurrentUser)."
+        };
 
         var command = new Command("capture", "Capture live configurations into the CAS vault.")
         {
             profileOption,
             appsOption,
             labelOption,
-            pinOption
+            pinOption,
+            includePrivateKeysOption
         };
 
         command.SetAction(async (parseResult, ct) =>
@@ -82,6 +87,7 @@ internal static class CaptureCommand
 
                     var label = parseResult.GetValue(labelOption) ?? string.Empty;
                     var pin = parseResult.GetValue(pinOption);
+                    var includePrivateKeys = parseResult.GetValue(includePrivateKeysOption);
 
                     var bundle = await root.CaptureOrchestrator.CaptureAsync(
                         new CaptureRequest
@@ -91,7 +97,8 @@ internal static class CaptureCommand
                             Kind = SnapshotKind.Manual,
                             Label = label,
                             Pin = pin,
-                            ProfileId = profile?.ProfileId
+                            ProfileId = profile?.ProfileId,
+                            IncludePrivateKeys = includePrivateKeys
                         },
                         token).ConfigureAwait(false);
 

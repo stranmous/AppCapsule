@@ -20,7 +20,8 @@ public sealed record CapturedPayload(
     byte[] ContentBytes,
     SemanticFormat SemanticFormat = SemanticFormat.PlainText,
     bool ContainsSecretsScrubbed = false,
-    DateTimeOffset? ModifiedUtc = null);
+    DateTimeOffset? ModifiedUtc = null,
+    bool RequiresDpapiProtection = false);
 
 /// <summary>
 /// Result produced by <see cref="IAdapterPrimitive.CaptureAsync"/> for a single adapter item.

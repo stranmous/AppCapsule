@@ -52,6 +52,7 @@ public sealed record CaptureRequest
     public string? ParentSnapshotId { get; init; }
     public string? SourceRoot { get; init; }
     public IReadOnlyList<string>? AdapterFilter { get; init; }
+    public bool IncludePrivateKeys { get; init; }
 }
 
 /// <summary>

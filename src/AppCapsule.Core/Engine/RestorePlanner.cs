@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using System.Xml;
@@ -9,6 +10,7 @@ using AppCapsule.Core.Paths;
 using AppCapsule.Core.Primitives;
 using AppCapsule.Core.Sources;
 using AppCapsule.Core.Vault;
+using AppCapsule.Core.Vault.Archive;
 
 namespace AppCapsule.Core.Engine;
 
@@ -26,6 +28,7 @@ public sealed partial class RestorePlanner
     private readonly IReadOnlyDictionary<string, ICustomAdapterHook> _hooks;
     private readonly IReadOnlyDictionary<PrimitiveType, IAdapterPrimitive> _primitives;
     private readonly IRestoreTarget? _restoreTarget;
+    private readonly IVaultBlobProtector? _blobProtector;
     private readonly ChannelResolver _channelResolver = new();
     private readonly VolumeRemapper _volumeRemapper = new();
 
@@ -34,7 +37,8 @@ public sealed partial class RestorePlanner
         BlobStore blobStore,
         IReadOnlyDictionary<string, ICustomAdapterHook>? hooks = null,
         IReadOnlyDictionary<PrimitiveType, IAdapterPrimitive>? primitives = null,
-        IRestoreTarget? restoreTarget = null)
+        IRestoreTarget? restoreTarget = null,
+        IVaultBlobProtector? blobProtector = null)
     {
         ArgumentNullException.ThrowIfNull(repository);
         ArgumentNullException.ThrowIfNull(blobStore);
@@ -44,6 +48,7 @@ public sealed partial class RestorePlanner
         _hooks = hooks ?? new Dictionary<string, ICustomAdapterHook>(StringComparer.Ordinal);
         _primitives = EngineSupport.BuildPrimitiveMap(primitives);
         _restoreTarget = restoreTarget;
+        _blobProtector = blobProtector;
     }
 
     /// <summary>
@@ -470,12 +475,32 @@ public sealed partial class RestorePlanner
                     aggregate.SourceBlobShas.Add(entry.RawSha256);
                 }
 
+                var blobMeta = await _repository.GetBlobMetadataAsync(entry.RawSha256, ct).ConfigureAwait(false);
+                var isProtected = blobMeta is { IsDpapiProtected: true };
+
                 byte[] contentBytes;
                 try
                 {
-                    contentBytes = await _blobStore.GetAsync(entry.RawSha256, ct).ConfigureAwait(false);
+                    if (isProtected)
+                    {
+                        if (_blobProtector is null)
+                        {
+                            EngineSupport.AddUniqueStrings(
+                                aggregate.ValidationErrors,
+                                [$"Cannot restore DPAPI-protected private key blob '{entry.LogicalPath}' ({manifest.Id}) without a configured IVaultBlobProtector."],
+                                StringComparer.Ordinal);
+                            continue;
+                        }
+
+                        contentBytes = await _blobStore.GetProtectedAsync(entry.RawSha256, _blobProtector, ct)
+                            .ConfigureAwait(false);
+                    }
+                    else
+                    {
+                        contentBytes = await _blobStore.GetAsync(entry.RawSha256, ct).ConfigureAwait(false);
+                    }
                 }
-                catch (Exception ex) when (ex is FileNotFoundException or InvalidDataException)
+                catch (Exception ex) when (ex is FileNotFoundException or InvalidDataException or CryptographicException)
                 {
                     EngineSupport.AddUniqueStrings(
                         aggregate.ValidationErrors,
@@ -491,7 +516,8 @@ public sealed partial class RestorePlanner
                     contentBytes,
                     InferSemanticFormat(item, entry),
                     entry.ContainsSecretsScrubbed,
-                    entry.ModifiedUtc));
+                    entry.ModifiedUtc,
+                    RequiresDpapiProtection: isProtected));
             }
 
             if (payloads.Count == 0)

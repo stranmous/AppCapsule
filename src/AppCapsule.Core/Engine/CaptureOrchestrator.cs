@@ -9,6 +9,7 @@ using AppCapsule.Core.Paths;
 using AppCapsule.Core.Primitives;
 using AppCapsule.Core.Sources;
 using AppCapsule.Core.Vault;
+using AppCapsule.Core.Vault.Archive;
 using Microsoft.Data.Sqlite;
 
 namespace AppCapsule.Core.Engine;
@@ -23,6 +24,7 @@ public sealed class CaptureOrchestrator
     private readonly BlobStore _blobStore;
     private readonly IReadOnlyDictionary<string, ICustomAdapterHook> _hooks;
     private readonly IReadOnlyDictionary<PrimitiveType, IAdapterPrimitive> _primitives;
+    private readonly IVaultBlobProtector? _blobProtector;
     private readonly ChannelResolver _channelResolver = new();
     private readonly SemanticNormalizer _normalizer = new();
 
@@ -30,7 +32,8 @@ public sealed class CaptureOrchestrator
         VaultRepository repository,
         BlobStore blobStore,
         IReadOnlyDictionary<string, ICustomAdapterHook>? hooks = null,
-        IReadOnlyDictionary<PrimitiveType, IAdapterPrimitive>? primitives = null)
+        IReadOnlyDictionary<PrimitiveType, IAdapterPrimitive>? primitives = null,
+        IVaultBlobProtector? blobProtector = null)
     {
         ArgumentNullException.ThrowIfNull(repository);
         ArgumentNullException.ThrowIfNull(blobStore);
@@ -39,6 +42,7 @@ public sealed class CaptureOrchestrator
         _blobStore = blobStore;
         _hooks = hooks ?? new Dictionary<string, ICustomAdapterHook>(StringComparer.Ordinal);
         _primitives = EngineSupport.BuildPrimitiveMap(primitives);
+        _blobProtector = blobProtector;
     }
 
     /// <summary>
@@ -176,6 +180,12 @@ public sealed class CaptureOrchestrator
         bool persistBlobs,
         CancellationToken ct)
     {
+        if (request.IncludePrivateKeys && persistBlobs && _blobProtector is null)
+        {
+            throw new InvalidOperationException(
+                "Capturing with --include-private-keys requires a configured IVaultBlobProtector (Windows DPAPI CurrentUser).");
+        }
+
         var tokenization = new TokenizationContext(
             PrimitiveSupport.GetKnownFoldersMap(request.Source),
             request.Source.GetFixedVolumes());
@@ -236,6 +246,7 @@ public sealed class CaptureOrchestrator
                 resolution.DetectedVersion,
                 request.Source,
                 tokenization,
+                request.IncludePrivateKeys,
                 persistBlobs,
                 blobsBySha,
                 entryRecords,
@@ -273,6 +284,7 @@ public sealed class CaptureOrchestrator
         string? appVersion,
         ICaptureSource source,
         TokenizationContext tokenization,
+        bool includePrivateKeys,
         bool persistBlobs,
         Dictionary<string, BlobRecord> blobsBySha,
         List<SnapshotEntryRecord> entryRecords,
@@ -296,7 +308,7 @@ public sealed class CaptureOrchestrator
             PrimitiveCaptureResult itemResult;
             try
             {
-                itemResult = await ExecuteItemCaptureAsync(manifest, item, source, tokenization, ct)
+                itemResult = await ExecuteItemCaptureAsync(manifest, item, source, tokenization, includePrivateKeys, ct)
                     .ConfigureAwait(false);
             }
             catch (OperationCanceledException)
@@ -325,30 +337,83 @@ public sealed class CaptureOrchestrator
                 anyOffline = true;
             }
 
-            foreach (var payload in itemResult.Payloads)
+            foreach (var rawPayload in itemResult.Payloads)
             {
                 ct.ThrowIfCancellationRequested();
                 anyPayload = true;
+                var payload = rawPayload;
+
+                if (source is OfflineDriveSource offlineSource &&
+                    item.RewritePaths &&
+                    !payload.RequiresDpapiProtection &&
+                    PrimitiveSupport.TryDecodeStrictUtf8(payload.ContentBytes, out var offlineText))
+                {
+                    var tokenizedOffline = offlineSource.TokenizeOfflineText(offlineText);
+                    if (!string.Equals(tokenizedOffline.TokenizedContent, offlineText, StringComparison.Ordinal))
+                    {
+                        payload = payload with { ContentBytes = Encoding.UTF8.GetBytes(tokenizedOffline.TokenizedContent) };
+                    }
+                }
 
                 string rawSha256;
-                if (persistBlobs)
+                string normalizedSha256;
+                var rawSizeBytes = payload.ContentBytes.LongLength;
+
+                if (payload.RequiresDpapiProtection)
                 {
-                    var blob = await _blobStore.PutAsync(payload.ContentBytes, isDpapiProtected: false, ct)
-                        .ConfigureAwait(false);
-                    blobsBySha.TryAdd(blob.Sha256, blob);
-                    rawSha256 = blob.Sha256;
+                    try
+                    {
+                        rawSha256 = Convert.ToHexStringLower(SHA256.HashData(payload.ContentBytes));
+                        if (persistBlobs)
+                        {
+                            if (_blobProtector is null)
+                            {
+                                throw new InvalidOperationException(
+                                    "Capturing DPAPI-protected private keys requires a configured IVaultBlobProtector.");
+                            }
+
+                            var existingMeta = await _repository.GetBlobMetadataAsync(rawSha256, ct).ConfigureAwait(false);
+                            var existingIsProtected = existingMeta is { IsDpapiProtected: true };
+                            var protectedBlob = await _blobStore.PutProtectedAsync(
+                                payload.ContentBytes,
+                                _blobProtector,
+                                existingIsProtected,
+                                ct).ConfigureAwait(false);
+                            blobsBySha[protectedBlob.Sha256] = protectedBlob;
+                            rawSha256 = protectedBlob.Sha256;
+                        }
+
+                        normalizedSha256 = rawSha256;
+                    }
+                    finally
+                    {
+                        if (persistBlobs)
+                        {
+                            CryptographicOperations.ZeroMemory(payload.ContentBytes);
+                        }
+                    }
                 }
                 else
                 {
-                    rawSha256 = Convert.ToHexStringLower(SHA256.HashData(payload.ContentBytes));
-                }
+                    if (persistBlobs)
+                    {
+                        var blob = await _blobStore.PutAsync(payload.ContentBytes, isDpapiProtected: false, ct)
+                            .ConfigureAwait(false);
+                        blobsBySha.TryAdd(blob.Sha256, blob);
+                        rawSha256 = blob.Sha256;
+                    }
+                    else
+                    {
+                        rawSha256 = Convert.ToHexStringLower(SHA256.HashData(payload.ContentBytes));
+                    }
 
-                var normalizedSha256 = ComputeNormalizedHash(
-                    payload,
-                    item,
-                    rawSha256,
-                    manifest.Id,
-                    warnings);
+                    normalizedSha256 = ComputeNormalizedHash(
+                        payload,
+                        item,
+                        rawSha256,
+                        manifest.Id,
+                        warnings);
+                }
 
                 if (persistBlobs)
                 {
@@ -361,7 +426,7 @@ public sealed class CaptureOrchestrator
                         EntryKind = payload.EntryKind,
                         RawSha256 = rawSha256,
                         NormalizedSha256 = normalizedSha256,
-                        RawSizeBytes = payload.ContentBytes.LongLength,
+                        RawSizeBytes = rawSizeBytes,
                         ContainsSecretsScrubbed = payload.ContainsSecretsScrubbed,
                         ModifiedUtc = payload.ModifiedUtc
                     });
@@ -377,13 +442,13 @@ public sealed class CaptureOrchestrator
                         SemanticFormat = payload.SemanticFormat,
                         RawSha256 = rawSha256,
                         NormalizedSha256 = normalizedSha256,
-                        RawSizeBytes = payload.ContentBytes.LongLength,
+                        RawSizeBytes = rawSizeBytes,
                         ContainsSecretsScrubbed = payload.ContainsSecretsScrubbed,
                         ContentBytes = payload.ContentBytes
                     });
                 }
 
-                adapterRawBytes += payload.ContentBytes.LongLength;
+                adapterRawBytes += rawSizeBytes;
             }
         }
 
@@ -440,6 +505,7 @@ public sealed class CaptureOrchestrator
         AdapterItem item,
         ICaptureSource source,
         TokenizationContext tokenization,
+        bool includePrivateKeys,
         CancellationToken ct)
     {
         if (item.Type == PrimitiveType.CustomHook)
@@ -451,6 +517,11 @@ public sealed class CaptureOrchestrator
                     IsPartial = true,
                     Warnings = [$"Custom hook '{item.HookId}' is not registered for adapter '{manifest.Id}' item '{item.Id}'."]
                 });
+            }
+
+            if (hook is IPrivateKeyAwareCustomHook privateKeyHook)
+            {
+                return privateKeyHook.CaptureAsync(manifest, item, source, tokenization, includePrivateKeys, ct);
             }
 
             return hook.CaptureAsync(manifest, item, source, tokenization, ct);

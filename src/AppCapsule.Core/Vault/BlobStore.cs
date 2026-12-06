@@ -1,6 +1,7 @@
 using System.Buffers;
 using System.IO.Compression;
 using System.Security.Cryptography;
+using AppCapsule.Core.Vault.Archive;
 
 namespace AppCapsule.Core.Vault;
 
@@ -49,7 +50,8 @@ public sealed class BlobStore
         }
         else
         {
-            compressedSize = await WriteCompressedBlobAtomicallyAsync(blobPath, plaintext, ct).ConfigureAwait(false);
+            compressedSize = await WriteCompressedBlobAtomicallyAsync(blobPath, plaintext, overwrite: false, ct)
+                .ConfigureAwait(false);
         }
 
         return new BlobRecord
@@ -62,6 +64,135 @@ public sealed class BlobStore
             RefCount = 1,
             CreatedUtc = DateTimeOffset.UtcNow
         };
+    }
+
+    /// <summary>
+    /// Computes the plaintext SHA-256 digest, wraps <paramref name="plaintext"/> via <paramref name="protector"/>
+    /// (DPAPI <c>CurrentUser</c>), and atomically writes the Brotli-compressed protected blob at rest.
+    /// </summary>
+    public async Task<BlobRecord> PutProtectedAsync(
+        ReadOnlyMemory<byte> plaintext,
+        IVaultBlobProtector protector,
+        bool existingIsProtected = false,
+        CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(protector);
+        ct.ThrowIfCancellationRequested();
+
+        var sha256 = Convert.ToHexStringLower(SHA256.HashData(plaintext.Span));
+        var blobPath = _paths.GetBlobFilePath(sha256);
+        var blobDir = Path.GetDirectoryName(blobPath)!;
+        Directory.CreateDirectory(blobDir);
+
+        long compressedSize;
+        if (existingIsProtected && File.Exists(blobPath))
+        {
+            compressedSize = new FileInfo(blobPath).Length;
+        }
+        else
+        {
+            var protectedBytes = protector.Protect(plaintext.Span);
+            compressedSize = await WriteCompressedBlobAtomicallyAsync(
+                blobPath,
+                protectedBytes,
+                overwrite: true,
+                ct).ConfigureAwait(false);
+        }
+
+        return new BlobRecord
+        {
+            Sha256 = sha256,
+            CompressedSizeBytes = compressedSize,
+            RawSizeBytes = plaintext.Length,
+            Compression = "brotli",
+            IsDpapiProtected = true,
+            RefCount = 1,
+            CreatedUtc = DateTimeOffset.UtcNow
+        };
+    }
+
+    /// <summary>
+    /// Reads, Brotli-decompresses, unwraps via <paramref name="protector"/>, and SHA-256-verifies
+    /// a DPAPI-protected blob identified by its plaintext <paramref name="sha256"/>.
+    /// </summary>
+    public async Task<byte[]> GetProtectedAsync(
+        string sha256,
+        IVaultBlobProtector protector,
+        CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(protector);
+
+        var normalized = VaultValueCodec.NormalizeAndValidateSha256(sha256);
+        var blobPath = _paths.GetBlobFilePath(normalized);
+
+        if (!File.Exists(blobPath))
+        {
+            throw new FileNotFoundException($"Protected blob '{normalized}' was not found at '{blobPath}'.", blobPath);
+        }
+
+        byte[] protectedBytes;
+        await using (var fs = new FileStream(
+            blobPath,
+            FileMode.Open,
+            FileAccess.Read,
+            FileShare.Read,
+            StreamBufferSize,
+            useAsync: true))
+        await using (var brotli = new BrotliStream(fs, CompressionMode.Decompress))
+        using (var output = new MemoryStream())
+        {
+            await brotli.CopyToAsync(output, ct).ConfigureAwait(false);
+            protectedBytes = output.ToArray();
+        }
+
+        var plaintext = protector.Unprotect(protectedBytes);
+        var actualSha = Convert.ToHexStringLower(SHA256.HashData(plaintext));
+        if (!string.Equals(actualSha, normalized, StringComparison.Ordinal))
+        {
+            CryptographicOperations.ZeroMemory(plaintext);
+            throw new InvalidDataException(
+                $"Protected blob '{normalized}' failed SHA-256 integrity verification (actual '{actualSha}').");
+        }
+
+        return plaintext;
+    }
+
+    /// <summary>
+    /// Verifies a DPAPI-protected blob can be decompressed, unwrapped by <paramref name="protector"/>,
+    /// and matches its expected plaintext SHA-256 without retaining plaintext in memory.
+    /// </summary>
+    public async Task<bool> VerifyProtectedIntegrityAsync(
+        string sha256,
+        IVaultBlobProtector protector,
+        CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(protector);
+
+        var normalized = VaultValueCodec.NormalizeAndValidateSha256(sha256);
+        var blobPath = _paths.GetBlobFilePath(normalized);
+
+        if (!File.Exists(blobPath))
+        {
+            return false;
+        }
+
+        byte[]? plaintext = null;
+        try
+        {
+            plaintext = await GetProtectedAsync(normalized, protector, ct).ConfigureAwait(false);
+            return true;
+        }
+        catch (Exception ex) when (ex is FileNotFoundException or InvalidDataException or CryptographicException)
+        {
+            return false;
+        }
+        finally
+        {
+            if (plaintext is not null)
+            {
+                CryptographicOperations.ZeroMemory(plaintext);
+            }
+        }
     }
 
     /// <summary>
@@ -254,6 +385,7 @@ public sealed class BlobStore
     private static async Task<long> WriteCompressedBlobAtomicallyAsync(
         string blobPath,
         ReadOnlyMemory<byte> plaintext,
+        bool overwrite,
         CancellationToken ct)
     {
         var tempPath = $"{blobPath}.{Guid.NewGuid():N}.tmp";
@@ -276,10 +408,10 @@ public sealed class BlobStore
 
             try
             {
-                File.Move(tempPath, blobPath, overwrite: false);
+                File.Move(tempPath, blobPath, overwrite: overwrite);
                 return compressedSize;
             }
-            catch (IOException) when (File.Exists(blobPath))
+            catch (IOException) when (!overwrite && File.Exists(blobPath))
             {
                 TryDeleteTempFile(tempPath);
                 return new FileInfo(blobPath).Length;

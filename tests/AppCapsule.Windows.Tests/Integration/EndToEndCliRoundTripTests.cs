@@ -6,6 +6,7 @@ using AppCapsule.Core.Engine;
 using AppCapsule.Core.Vault;
 using Microsoft.Data.Sqlite;
 using Microsoft.Win32;
+using Win32Registry = Microsoft.Win32.Registry;
 
 namespace AppCapsule.Windows.Tests.Integration;
 
@@ -44,7 +45,7 @@ public sealed class EndToEndCliRoundTripTests : IDisposable
     public void Dispose()
     {
         SqliteConnection.ClearAllPools();
-        Registry.CurrentUser.DeleteSubKeyTree(_registrySubKeyPath, throwOnMissingSubKey: false);
+        Win32Registry.CurrentUser.DeleteSubKeyTree(_registrySubKeyPath, throwOnMissingSubKey: false);
         if (Directory.Exists(_tempRoot))
         {
             Directory.Delete(_tempRoot, recursive: true);
@@ -357,7 +358,7 @@ public sealed class EndToEndCliRoundTripTests : IDisposable
         string? expandPath,
         string? preRestoreTempValue)
     {
-        using var rootKey = Registry.CurrentUser.CreateSubKey(_registrySubKeyPath, writable: true);
+        using var rootKey = Win32Registry.CurrentUser.CreateSubKey(_registrySubKeyPath, writable: true);
         Assert.NotNull(rootKey);
         rootKey.SetValue("DisplayTheme", displayTheme, RegistryValueKind.String);
         rootKey.SetValue("FontSize", fontSize, RegistryValueKind.DWord);
@@ -384,7 +385,7 @@ public sealed class EndToEndCliRoundTripTests : IDisposable
         string expectedExpandPath,
         string? expectedPreRestoreTempValue)
     {
-        using var rootKey = Registry.CurrentUser.OpenSubKey(_registrySubKeyPath, writable: false);
+        using var rootKey = Win32Registry.CurrentUser.OpenSubKey(_registrySubKeyPath, writable: false);
         Assert.NotNull(rootKey);
         Assert.Equal(expectedTheme, rootKey.GetValue("DisplayTheme"));
         Assert.Equal(expectedFontSize, rootKey.GetValue("FontSize"));
