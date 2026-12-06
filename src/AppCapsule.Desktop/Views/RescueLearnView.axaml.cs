@@ -24,7 +24,7 @@ public sealed partial class RescueLearnView : UserControl
             var clipboard = TopLevel.GetTopLevel(this)?.Clipboard;
             if (clipboard is not null)
             {
-                await clipboard.SetTextAsync(vm.DraftYamlPreview).ConfigureAwait(false);
+                await clipboard.SetTextAsync(vm.DraftYamlPreview);
                 vm.StatusMessage = "Copied draft YAML adapter to clipboard.";
                 return;
             }

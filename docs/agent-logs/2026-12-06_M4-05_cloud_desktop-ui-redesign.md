@@ -73,7 +73,7 @@
 
 ### Reviewer Sign-off
 
-- **Reviewer (`antigravity` | `cloud` | `user`):** `Pending`
-- **Review Date (UTC):** `Pending`
-- **Verification on Target Host:** `Pending`
-- **Sign-off Notes:** `Pending`
+- **Reviewer (`antigravity` | `cloud` | `user`):** `antigravity`
+- **Review Date (UTC):** `2026-12-06T17:10:00Z`
+- **Verification on Target Host:** `Passed` — `dotnet build AppCapsule.slnx --no-restore` (`0W/0E`), `dotnet test AppCapsule.slnx --no-build` (`236/236` passed: Core 140, Windows 81, Desktop 15), and live Windows 11 visual + interactive GUI audit via `cua-driver` across all 6 views (Dashboard, Workstation & Adapters, Snapshots & Diff, Restore & Sandbox, Rescue & Learn Tools, Schedule & Automation) in Dark and Light themes against an isolated seeded vault.
+- **Sign-off Notes:** Approved. During the live Windows GUI audit, fixed 4 targeted polish issues: (1) `DashboardView.axaml` responsive wrapping/stacking for narrow widths (`Workstation Dashboard` header, `ProgressBar` `MinWidth="0"` + `Stretch`, `Recent Snapshots` action pills on their own row, and `Quick Launch` `Grid` text wrapping), (2) `SnapshotsView.axaml` header `ColumnSpacing="12"` + subtitle `TextWrapping="Wrap"`, (3) `ScheduleView.axaml` header/card subtitle `TextWrapping="Wrap"`, and (4) `RescueLearnView.axaml.cs` removing `.ConfigureAwait(false)` on `clipboard.SetTextAsync(...)` so `StatusMessage` resumes safely on the Avalonia UI thread.

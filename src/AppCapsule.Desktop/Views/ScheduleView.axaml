@@ -9,7 +9,7 @@
   <ScrollViewer>
     <StackPanel Spacing="20">
       <!-- Header -->
-      <Grid ColumnDefinitions="*,Auto">
+      <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
         <StackPanel Grid.Column="0" Spacing="4">
           <TextBlock Text="Schedule &amp; Automation"
                      FontSize="26"
@@ -17,6 +17,7 @@
                      Foreground="{DynamicResource AppTextPrimary}" />
           <TextBlock Text="Manage Windows Task Scheduler jobs for automated drift monitoring and unattended workstation snapshots."
                      FontSize="13"
+                     TextWrapping="Wrap"
                      Foreground="{DynamicResource AppTextMuted}" />
         </StackPanel>
         <Button Grid.Column="1" Classes="secondary" Content="Refresh Status" Command="{Binding RefreshCommand}" VerticalAlignment="Center" />
@@ -40,10 +41,10 @@
         <!-- DriftCheck Card -->
         <Border Grid.Column="0" Classes="card">
           <StackPanel Spacing="14">
-            <Grid ColumnDefinitions="*,Auto">
+            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10">
               <StackPanel Grid.Column="0" Spacing="2">
                 <TextBlock Text="\AppCapsule\DriftCheck" FontSize="16" FontWeight="SemiBold" Foreground="{DynamicResource AppTextPrimary}" />
-                <TextBlock Text="Checks live workstation configs against latest snapshot." FontSize="12" Foreground="{DynamicResource AppTextMuted}" />
+                <TextBlock Text="Checks live workstation configs against latest snapshot." FontSize="12" TextWrapping="Wrap" Foreground="{DynamicResource AppTextMuted}" />
               </StackPanel>
               <Panel Grid.Column="1" VerticalAlignment="Top">
                 <Border IsVisible="{Binding DriftCheckEnabled}" Background="{DynamicResource AppSuccessBg}" CornerRadius="12" Padding="10,4">
@@ -99,10 +100,10 @@
         <!-- AutoSnapshot Card -->
         <Border Grid.Column="1" Classes="card">
           <StackPanel Spacing="14">
-            <Grid ColumnDefinitions="*,Auto">
+            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10">
               <StackPanel Grid.Column="0" Spacing="2">
                 <TextBlock Text="\AppCapsule\AutoSnapshot" FontSize="16" FontWeight="SemiBold" Foreground="{DynamicResource AppTextPrimary}" />
-                <TextBlock Text="Captures scheduled deduplicated workstation snapshots." FontSize="12" Foreground="{DynamicResource AppTextMuted}" />
+                <TextBlock Text="Captures scheduled deduplicated workstation snapshots." FontSize="12" TextWrapping="Wrap" Foreground="{DynamicResource AppTextMuted}" />
               </StackPanel>
               <Panel Grid.Column="1" VerticalAlignment="Top">
                 <Border IsVisible="{Binding AutoSnapshotEnabled}" Background="{DynamicResource AppSuccessBg}" CornerRadius="12" Padding="10,4">

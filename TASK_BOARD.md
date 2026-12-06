@@ -23,7 +23,7 @@ Active coordination board for **AppCapsule** Milestones 2–4 and Milestone 1 po
 
 | Task ID | Task | Owner | File Scope | Branch | Status | Environment (Cloud / Local) |
 |---|---|---|---|---|---|---|
-| *(empty — all planned Milestone 1–4 engineering tasks completed or active under Cloud `M4-02A`)* | — | — | — | — | — | — |
+| *(empty — all planned Milestone 1–4 engineering tasks completed)* | — | — | — | — | — | — |
 
 ---
 
@@ -47,4 +47,5 @@ Active coordination board for **AppCapsule** Milestones 2–4 and Milestone 1 po
 | **M4-02A** | Portfolio `README.md`, `docs/README.md`, and `docs/architecture.md` alignment across M1–M4 | `cloud` | PR #14 (`cloud/M4-02A-portfolio-docs`) | `Done` | `Cloud` |
 | **M4-03** | Desktop UI polish, Dark/Light theme switcher, inline snapshot export, `ScheduleView`, `IDesktopScheduleBridge`, and live GUI visual audit | `cloud` + `antigravity` | PR #15 (`cloud/M4-03-desktop-ui-polish`) | `Done` | `Cloud` + `Local` |
 | **M4-04** | Built-in adapter catalog expansion (+8 dev/utility app adapters -> 30 total) + round-trip & secret-scrub tests | `cloud` | PR #16 (`cloud/M4-04-adapter-expansion`) | `Done` | `Cloud` |
-| **M4-05S** | Windows 11 24H2+ MSIX `WindowsSandbox.exe` companion-process handoff fix + `LogExcerpt` CLI failure output | `antigravity` | `antigravity/M4-05S-sandbox-live-fix` | `Done` | `Local` |
+| **M4-05S** | Windows 11 24H2+ MSIX `WindowsSandbox.exe` companion-process handoff fix + `LogExcerpt` CLI failure output | `antigravity` | PR #17 (`antigravity/M4-05S-sandbox-live-fix`) | `Done` | `Local` |
+| **M4-05** | Classy, Interactive Fluent Desktop UI Overhaul + live 6-view Dark/Light Windows GUI audit & responsive polish | `cloud` + `antigravity` | PR #18 (`cloud/M4-05-desktop-ui-redesign`) | `Done` | `Cloud` + `Local` |
