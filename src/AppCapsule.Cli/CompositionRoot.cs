@@ -13,6 +13,7 @@ using AppCapsule.Windows;
 using AppCapsule.Windows.Learn;
 using AppCapsule.Windows.Rescue;
 using AppCapsule.Windows.Sandbox;
+using AppCapsule.Windows.Scheduling;
 using AppCapsule.Windows.Security;
 using Microsoft.Data.Sqlite;
 using Spectre.Console;
@@ -43,7 +44,9 @@ public sealed class CompositionRoot
         ILearnSessionRecorder? etwLearnRecorder = null,
         Func<bool>? isElevatedOverride = null,
         ISandboxProcessRunner? sandboxProcessRunner = null,
-        string? sandboxCapsuleExecutablePath = null)
+        string? sandboxCapsuleExecutablePath = null,
+        WindowsTaskSchedulerService? taskSchedulerService = null,
+        string? scheduledCapsuleExecutablePath = null)
     {
         VaultPaths = string.IsNullOrWhiteSpace(vaultRoot)
             ? VaultPaths.Default()
@@ -96,6 +99,8 @@ public sealed class CompositionRoot
             VaultPaths.CustomAdaptersDir,
             sandboxProcessRunner,
             sandboxCapsuleExecutablePath);
+        TaskSchedulerService = taskSchedulerService ?? new WindowsTaskSchedulerService();
+        ScheduledCapsuleExecutablePath = scheduledCapsuleExecutablePath;
     }
 
     public VaultPaths VaultPaths { get; }
@@ -141,6 +146,10 @@ public sealed class CompositionRoot
     public WindowsLearnService LearnService { get; }
 
     public WindowsSandboxVerificationService SandboxVerificationService { get; }
+
+    public WindowsTaskSchedulerService TaskSchedulerService { get; }
+
+    public string? ScheduledCapsuleExecutablePath { get; }
 
     public IOfflineFileSystem? OfflineFileSystem { get; }
 

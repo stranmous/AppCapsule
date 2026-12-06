@@ -34,6 +34,23 @@ public interface IDesktopPlatformBridge
 }
 
 /// <summary>
+/// Optional Windows-backed live capture, transactional restore, and undo operations
+/// implemented by <c>WindowsDesktopPlatformBridge</c> and consumed by <see cref="DefaultDesktopVaultService"/>.
+/// </summary>
+public interface IDesktopVaultOperationsBridge
+{
+    Task<DesktopOperationStatus> CaptureLiveAsync(string? profileName = null, CancellationToken ct = default);
+
+    Task<DesktopOperationStatus> ApplyRestoreAsync(
+        string snapshotId,
+        IReadOnlyDictionary<string, string> volumeMappings,
+        bool skipElevated,
+        CancellationToken ct = default);
+
+    Task<DesktopOperationStatus> UndoLatestRestoreAsync(CancellationToken ct = default);
+}
+
+/// <summary>
 /// Default headless/cross-platform fallback implementation used on Linux/macOS and prior to
 /// <c>M4-01B</c> Windows platform wiring.
 /// </summary>

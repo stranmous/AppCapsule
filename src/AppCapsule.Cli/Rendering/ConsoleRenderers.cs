@@ -8,6 +8,7 @@ using AppCapsule.Core.Sandbox;
 using AppCapsule.Core.Vault;
 using AppCapsule.Core.Vault.Archive;
 using AppCapsule.Windows.Learn;
+using AppCapsule.Windows.Scheduling;
 using Spectre.Console;
 
 namespace AppCapsule.Cli.Rendering;
@@ -733,6 +734,27 @@ internal static class ConsoleRenderers
                     $"  [red]-[/] [[{Markup.Escape(failure.AdapterId)}]] {Markup.Escape(failure.Target)}: {Markup.Escape(failure.Reason)}");
             }
         }
+    }
+
+    public static void RenderScheduleResult(IAnsiConsole console, ScheduleResult result)
+    {
+        var headingColor = result.Succeeded ? "green" : "red";
+
+        console.MarkupLine($"[{headingColor}]{Markup.Escape(result.Message)}[/]");
+
+        var table = new Table().Border(TableBorder.Rounded);
+        table.AddColumn("Property");
+        table.AddColumn("Value");
+        table.AddRow("Task Name", Markup.Escape(result.TaskName));
+        table.AddRow("Mode", Markup.Escape(result.Mode.ToString()));
+        table.AddRow("State", result.Enabled ? "[green]Enabled[/]" : "[yellow]Disabled[/]");
+        if (result.Enabled)
+        {
+            table.AddRow("Interval", $"Every {result.IntervalHours.ToString(CultureInfo.InvariantCulture)} hour(s)");
+            table.AddRow("Command", Markup.Escape(result.TaskRunCommand));
+        }
+
+        console.Write(table);
     }
 
     internal static string FormatByteCount(long bytes)

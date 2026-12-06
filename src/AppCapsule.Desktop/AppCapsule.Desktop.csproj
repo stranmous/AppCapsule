@@ -1,13 +1,20 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
-    <TargetFramework>net10.0</TargetFramework>
+    <TargetFramework Condition="'$(OS)' == 'Windows_NT'">net10.0-windows10.0.19041.0</TargetFramework>
+    <TargetFramework Condition="'$(OS)' != 'Windows_NT'">net10.0</TargetFramework>
+    <DefineConstants Condition="'$(OS)' == 'Windows_NT'">$(DefineConstants);APPCAPSULE_WINDOWS</DefineConstants>
     <BuiltInComInteropSupport>true</BuiltInComInteropSupport>
     <AvaloniaUseCompiledBindingsByDefault>true</AvaloniaUseCompiledBindingsByDefault>
   </PropertyGroup>
 
   <ItemGroup>
     <ProjectReference Include="..\AppCapsule.Core\AppCapsule.Core.csproj" />
+    <ProjectReference Include="..\AppCapsule.Windows\AppCapsule.Windows.csproj" Condition="'$(OS)' == 'Windows_NT'" />
+  </ItemGroup>
+
+  <ItemGroup Condition="'$(OS)' != 'Windows_NT'">
+    <Compile Remove="Platform\Windows\**\*.cs" />
   </ItemGroup>
 
   <ItemGroup>
@@ -16,5 +23,9 @@
     <PackageReference Include="Avalonia.Fonts.Inter" />
     <PackageReference Include="Avalonia.Themes.Fluent" />
     <PackageReference Include="CommunityToolkit.Mvvm" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <None Include="..\..\adapters\**\*.yaml" CopyToOutputDirectory="PreserveNewest" LinkBase="adapters" />
   </ItemGroup>
 </Project>

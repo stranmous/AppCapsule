@@ -116,6 +116,7 @@ public static class Program
         rootCommand.Add(RescueCommand.Create(vaultOption, targetUserOption, CreateRoot));
         rootCommand.Add(LearnCommand.Create(vaultOption, targetUserOption, CreateRoot));
         rootCommand.Add(VerifySandboxCommand.Create(vaultOption, targetUserOption, CreateRoot));
+        rootCommand.Add(ScheduleCommand.Create(vaultOption, targetUserOption, CreateRoot));
 
         return rootCommand;
     }

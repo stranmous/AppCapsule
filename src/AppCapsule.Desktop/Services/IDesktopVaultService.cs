@@ -275,6 +275,11 @@ public sealed class DefaultDesktopVaultService : IDesktopVaultService
         CancellationToken ct = default)
     {
         ct.ThrowIfCancellationRequested();
+        if (_platformBridge is IDesktopVaultOperationsBridge ops)
+        {
+            return ops.ApplyRestoreAsync(snapshotId, volumeMappings, skipElevated, ct);
+        }
+
         return Task.FromResult(new DesktopOperationStatus(
             Succeeded: false,
             Message: $"Restore apply for '{snapshotId}' requires the Windows IRestoreTarget bridge (wired in M4-01B)."));
@@ -283,6 +288,11 @@ public sealed class DefaultDesktopVaultService : IDesktopVaultService
     public Task<DesktopOperationStatus> UndoLatestRestoreAsync(CancellationToken ct = default)
     {
         ct.ThrowIfCancellationRequested();
+        if (_platformBridge is IDesktopVaultOperationsBridge ops)
+        {
+            return ops.UndoLatestRestoreAsync(ct);
+        }
+
         return Task.FromResult(new DesktopOperationStatus(
             Succeeded: false,
             Message: "Transactional undo requires the Windows IRestoreTarget bridge (wired in M4-01B)."));
@@ -291,6 +301,11 @@ public sealed class DefaultDesktopVaultService : IDesktopVaultService
     public Task<DesktopOperationStatus> TriggerQuickCaptureAsync(string? profileName = null, CancellationToken ct = default)
     {
         ct.ThrowIfCancellationRequested();
+        if (_platformBridge is IDesktopVaultOperationsBridge ops)
+        {
+            return ops.CaptureLiveAsync(profileName, ct);
+        }
+
         return Task.FromResult(new DesktopOperationStatus(
             Succeeded: false,
             Message: "Live capture requires LiveWindowsSource (wired in M4-01B)."));
