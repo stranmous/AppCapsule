@@ -1,0 +1,48 @@
+name: CI
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+  workflow_dispatch:
+
+jobs:
+  linux-core-desktop:
+    name: Linux Core & Desktop Tests + AOT
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup .NET 10
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Run Core Tests
+        run: dotnet test tests/AppCapsule.Core.Tests/AppCapsule.Core.Tests.csproj
+
+      - name: Run Cross-Platform Desktop Tests
+        run: dotnet test tests/AppCapsule.Desktop.Tests/AppCapsule.Desktop.Tests.csproj
+
+      - name: Verify Core NativeAOT Compatibility
+        run: dotnet build src/AppCapsule.Core/AppCapsule.Core.csproj -c Release -p:EnableAotAnalyzer=true --no-incremental
+
+  windows-full:
+    name: Windows Full Solution Build & Tests
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup .NET 10
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Build Full Solution
+        run: dotnet build AppCapsule.slnx
+
+      - name: Run Full Test Suite
+        env:
+          NO_COLOR: "1"
+        run: dotnet test AppCapsule.slnx --no-build

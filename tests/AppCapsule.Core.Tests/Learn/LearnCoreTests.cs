@@ -11,9 +11,9 @@ public sealed class LearnCoreTests
         new(
             new Dictionary<KnownFolderToken, string>
             {
-                [KnownFolderToken.UserProfile] = @"C:\Users\Waqas",
-                [KnownFolderToken.AppData] = @"C:\Users\Waqas\AppData\Roaming",
-                [KnownFolderToken.LocalAppData] = @"C:\Users\Waqas\AppData\Local",
+                [KnownFolderToken.UserProfile] = @"C:\Users\Alice",
+                [KnownFolderToken.AppData] = @"C:\Users\Alice\AppData\Roaming",
+                [KnownFolderToken.LocalAppData] = @"C:\Users\Alice\AppData\Local",
                 [KnownFolderToken.ProgramData] = @"C:\ProgramData",
                 [KnownFolderToken.ProgramFiles] = @"C:\Program Files",
                 [KnownFolderToken.ProgramFilesX86] = @"C:\Program Files (x86)",
@@ -24,22 +24,22 @@ public sealed class LearnCoreTests
     [Fact]
     public void LearnNoiseFilter_RejectsCachesCrashpadTempBrowserAndExplorerRegistryNoise()
     {
-        Assert.True(LearnNoiseFilter.IsNoise(new LearnRecordedEvent { Kind = LearnEventKind.FileWrite, Path = @"C:\Users\Waqas\AppData\Local\MyApp\GPUCache\data_0" }));
-        Assert.True(LearnNoiseFilter.IsNoise(new LearnRecordedEvent { Kind = LearnEventKind.FileWrite, Path = @"C:\Users\Waqas\AppData\Roaming\MyApp\Crashpad\reports\a.dmp" }));
-        Assert.True(LearnNoiseFilter.IsNoise(new LearnRecordedEvent { Kind = LearnEventKind.FileWrite, Path = @"C:\Users\Waqas\AppData\Local\Temp\scratch.tmp" }));
-        Assert.True(LearnNoiseFilter.IsNoise(new LearnRecordedEvent { Kind = LearnEventKind.FileWrite, Path = @"C:\Users\Waqas\AppData\Local\Google\Chrome\User Data\Default\History" }));
+        Assert.True(LearnNoiseFilter.IsNoise(new LearnRecordedEvent { Kind = LearnEventKind.FileWrite, Path = @"C:\Users\Alice\AppData\Local\MyApp\GPUCache\data_0" }));
+        Assert.True(LearnNoiseFilter.IsNoise(new LearnRecordedEvent { Kind = LearnEventKind.FileWrite, Path = @"C:\Users\Alice\AppData\Roaming\MyApp\Crashpad\reports\a.dmp" }));
+        Assert.True(LearnNoiseFilter.IsNoise(new LearnRecordedEvent { Kind = LearnEventKind.FileWrite, Path = @"C:\Users\Alice\AppData\Local\Temp\scratch.tmp" }));
+        Assert.True(LearnNoiseFilter.IsNoise(new LearnRecordedEvent { Kind = LearnEventKind.FileWrite, Path = @"C:\Users\Alice\AppData\Local\Google\Chrome\User Data\Default\History" }));
         Assert.True(LearnNoiseFilter.IsNoise(new LearnRecordedEvent { Kind = LearnEventKind.RegistryValueSet, Path = @"HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\UserAssist" }));
 
-        Assert.False(LearnNoiseFilter.IsNoise(new LearnRecordedEvent { Kind = LearnEventKind.FileWrite, Path = @"C:\Users\Waqas\AppData\Roaming\MySynth\settings.json" }));
+        Assert.False(LearnNoiseFilter.IsNoise(new LearnRecordedEvent { Kind = LearnEventKind.FileWrite, Path = @"C:\Users\Alice\AppData\Roaming\MySynth\settings.json" }));
         Assert.False(LearnNoiseFilter.IsNoise(new LearnRecordedEvent { Kind = LearnEventKind.RegistryValueSet, Path = @"HKCU\Software\AcmeAudio\MySynth" }));
     }
 
     [Fact]
     public void LearnAdapterSynthesizer_RanksAppMatchesAutoExcludesSecretsAndRoundTripsThroughAdapterLoader()
     {
-        const string settingsPath = @"C:\Users\Waqas\AppData\Roaming\AcmeSynth\config.json";
-        const string keyPath = @"C:\Users\Waqas\AppData\Roaming\AcmeSynth\presets\device.key";
-        const string presetPath = @"C:\Users\Waqas\AppData\Roaming\AcmeSynth\presets\lead.json";
+        const string settingsPath = @"C:\Users\Alice\AppData\Roaming\AcmeSynth\config.json";
+        const string keyPath = @"C:\Users\Alice\AppData\Roaming\AcmeSynth\presets\device.key";
+        const string presetPath = @"C:\Users\Alice\AppData\Roaming\AcmeSynth\presets\lead.json";
 
         var fileContents = new Dictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase)
         {
@@ -60,8 +60,8 @@ public sealed class LearnCoreTests
             Events =
             [
                 // Noise events (must be filtered out)
-                new LearnRecordedEvent { Kind = LearnEventKind.FileWrite, Path = @"C:\Users\Waqas\AppData\Roaming\AcmeSynth\Code Cache\js\1.bin" },
-                new LearnRecordedEvent { Kind = LearnEventKind.FileWrite, Path = @"C:\Users\Waqas\AppData\Roaming\AcmeSynth\session.tmp" },
+                new LearnRecordedEvent { Kind = LearnEventKind.FileWrite, Path = @"C:\Users\Alice\AppData\Roaming\AcmeSynth\Code Cache\js\1.bin" },
+                new LearnRecordedEvent { Kind = LearnEventKind.FileWrite, Path = @"C:\Users\Alice\AppData\Roaming\AcmeSynth\session.tmp" },
                 new LearnRecordedEvent { Kind = LearnEventKind.RegistryValueSet, Path = @"HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\RecentDocs" },
 
                 // Real app writes
@@ -71,7 +71,7 @@ public sealed class LearnCoreTests
                 new LearnRecordedEvent { Kind = LearnEventKind.RegistryValueSet, Path = @"HKEY_CURRENT_USER\Software\AcmeAudio\AcmeSynth", ValueName = "AudioDriver" },
 
                 // Unrelated lower-ranked write
-                new LearnRecordedEvent { Kind = LearnEventKind.FileWrite, Path = @"C:\Users\Waqas\AppData\Local\UnrelatedTool\state.dat" }
+                new LearnRecordedEvent { Kind = LearnEventKind.FileWrite, Path = @"C:\Users\Alice\AppData\Local\UnrelatedTool\state.dat" }
             ]
         };
 

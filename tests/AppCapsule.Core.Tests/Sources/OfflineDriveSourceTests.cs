@@ -139,7 +139,7 @@ public sealed class OfflineDriveSourceTests : IDisposable
     [Fact]
     public void OfflineDriveSource_TokenizesOriginalSystemDriveAndForeignVolumesAcrossRepresentations()
     {
-        var driveRoot = SeedSyntheticWindowsDrive("dead-ssd-paths", ["Waqas"]);
+        var driveRoot = SeedSyntheticWindowsDrive("dead-ssd-paths", ["Alice"]);
         var source = new OfflineDriveSource(new OfflineDriveOptions
         {
             SourceRoot = driveRoot,
@@ -148,7 +148,7 @@ public sealed class OfflineDriveSourceTests : IDisposable
 
         const string sampleConfig = """
             {
-              "profile": "C:\\Users\\Waqas\\AppData\\Roaming\\obs-studio\\global.ini",
+              "profile": "C:\\Users\\Alice\\AppData\\Roaming\\obs-studio\\global.ini",
               "overlay": "E:\\Assets\\Overlay.png",
               "clips": "F:/Recordings/intro.mp4",
               "uri": "file:///G:/Exports/scene.json"
@@ -195,7 +195,7 @@ public sealed class OfflineDriveSourceTests : IDisposable
                 MachineId = "offline-1234567890abcdef",
                 Kind = SnapshotKind.Rescue,
                 Label = "Dead SSD Rescue",
-                SourceRoot = @"D:\Users\Waqas",
+                SourceRoot = @"D:\Users\Alice",
                 CreatedUtc = new DateTimeOffset(2026, 12, 3, 14, 0, 0, TimeSpan.Zero),
                 TotalRawBytes = 4096,
                 TotalStoredBytes = 1024
@@ -204,7 +204,7 @@ public sealed class OfflineDriveSourceTests : IDisposable
             {
                 MachineId = "offline-1234567890abcdef",
                 Hostname = "DEAD-PC<1>",
-                Username = "Waqas",
+                Username = "Alice",
                 WindowsVersion = "10.0.26100.1742",
                 IsOfflineSource = true
             },

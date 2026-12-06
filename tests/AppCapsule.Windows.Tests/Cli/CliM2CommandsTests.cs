@@ -229,7 +229,8 @@ public sealed class CliM2CommandsTests : IDisposable
 
         var dry = await harness.InvokeAsync(["gc", "--vault", harness.VaultDir, "--keep-last", "1", "--dry-run"], ct);
         Assert.Equal(ExitCodes.Success, dry.ExitCode);
-        Assert.Contains("Pruned snapshots: 1", dry.StdOut, StringComparison.Ordinal);
+        var plainDryOut = System.Text.RegularExpressions.Regex.Replace(dry.StdOut, @"\x1B\[[0-9;]*m", string.Empty);
+        Assert.Contains("Pruned snapshots: 1", plainDryOut, StringComparison.Ordinal);
 
         var live = await harness.InvokeAsync(["gc", "--vault", harness.VaultDir, "--keep-last", "1"], ct);
         Assert.Equal(ExitCodes.Success, live.ExitCode);

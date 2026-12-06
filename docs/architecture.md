@@ -1,13 +1,11 @@
 # AppCapsule Architecture
 
-For complete schemas, wire formats, and milestone breakdowns, see [2026-11-30-appcapsule-design.md](superpowers/specs/2026-11-30-appcapsule-design.md).
-
 ## 1. Layered Solution Structure (`AppCapsule.slnx`)
 
 ```text
 AppCapsule.Desktop (`net10.0` cross-platform / `net10.0-windows10.0.19041.0` on Windows, Avalonia 12.2.1 + CommunityToolkit.Mvvm)
         │   Services: IDesktopPlatformBridge (`WindowsDesktopPlatformBridge` + `TrayIcon`), IDesktopVaultService
-        │   Views: Dashboard, Workstation, Snapshots & Diff, Restore & Sandbox, Rescue & Learn
+        │   Views: Dashboard, Tracked Apps, Save Points & Export, Restore & Sandbox, Dead-PC Rescue & Learn, Auto-Backups
         │
 AppCapsule.Cli (`net10.0-windows10.0.19041.0`, `capsule.exe`, System.CommandLine 2.0 + Spectre.Console)
         │   13 subcommands + hidden `--elevated-worker` IPC entrypoint (`PublishSingleFile=true`)

@@ -299,7 +299,7 @@ public sealed class DesktopRedesignTests
             Task.FromResult(new DesktopOperationStatus(true, "Scanned."));
 
         public Task<DesktopRescuePreview> InspectOfflineDriveAsync(string sourceRoot, string originalSystemDrive, CancellationToken ct = default) =>
-            Task.FromResult(new DesktopRescuePreview(sourceRoot, originalSystemDrive, ["Waqas"], ["vscode"], null));
+            Task.FromResult(new DesktopRescuePreview(sourceRoot, originalSystemDrive, ["Alice"], ["vscode"], null));
 
         public Task<DesktopOperationStatus> ExportRescueReportAsync(string sourceRoot, string targetUser, string originalSystemDrive, string outputDirectory, CancellationToken ct = default) =>
             Task.FromResult(new DesktopOperationStatus(true, "Report exported."));

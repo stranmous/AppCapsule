@@ -1,0 +1,72 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag (e.g. v1.0.0)'
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-release:
+    name: Publish win-x64 Bundles & Create GitHub Release
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup .NET 10
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Verify Full Test Suite & Core AOT
+        shell: pwsh
+        env:
+          NO_COLOR: "1"
+        run: |
+          dotnet test AppCapsule.slnx
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          dotnet build src/AppCapsule.Core/AppCapsule.Core.csproj -c Release -p:EnableAotAnalyzer=true --no-incremental
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Publish Single-File win-x64 Bundles
+        shell: pwsh
+        run: |
+          $tag = if ("${{ github.event_name }}" -eq "workflow_dispatch") { "${{ inputs.tag }}" } else { "${{ github.ref_name }}" }
+          Write-Output "RELEASE_TAG=$tag" >> $env:GITHUB_ENV
+
+          dotnet publish src/AppCapsule.Cli/AppCapsule.Cli.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -o artifacts/cli
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          dotnet publish src/AppCapsule.Desktop/AppCapsule.Desktop.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -o artifacts/desktop
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          # Bundle capsule.exe alongside AppCapsule.Desktop.exe for Windows Sandbox & UAC elevation
+          Copy-Item artifacts/cli/capsule.exe artifacts/desktop/capsule.exe -Force
+
+          foreach ($dir in @("artifacts/cli", "artifacts/desktop")) {
+            Copy-Item LICENSE "$dir/LICENSE" -Force
+            Copy-Item README.md "$dir/README.md" -Force
+          }
+
+          New-Item -ItemType Directory -Path dist -Force | Out-Null
+          Compress-Archive -Path "artifacts/desktop/*" -DestinationPath "dist/AppCapsule-$tag-win-x64-desktop.zip" -Force
+          Compress-Archive -Path "artifacts/cli/*" -DestinationPath "dist/AppCapsule-$tag-win-x64-cli.zip" -Force
+
+          $hashes = Get-FileHash -Path "dist/*.zip" -Algorithm SHA256 | ForEach-Object { "$($_.Hash.ToLowerInvariant())  $(Split-Path $_.Path -Leaf)" }
+          $hashes | Out-File -FilePath "dist/SHA256SUMS.txt" -Encoding utf8
+
+      - name: Create or Update GitHub Release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $tag = $env:RELEASE_TAG
+          gh release create $tag dist/AppCapsule-$tag-win-x64-desktop.zip dist/AppCapsule-$tag-win-x64-cli.zip dist/SHA256SUMS.txt --title "AppCapsule $tag" --notes-file CHANGELOG.md
