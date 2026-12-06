@@ -25,7 +25,7 @@ These tasks live inside cross-platform `net10.0` projects or documentation with 
 
 | Task ID | Task | Owner | File Scope | Branch | Status | Environment (Cloud / Local) |
 |---|---|---|---|---|---|---|
-| **M4-01B** | Windows Desktop integration (system tray drift monitor, UAC `--elevated-worker` handoff, `capsule schedule` Task Scheduler integration & Windows release packaging) | `antigravity` | `src/AppCapsule.Windows/Scheduling/**`, `src/AppCapsule.Cli/**`, `src/AppCapsule.Desktop/Platform/Windows/**`, `src/AppCapsule.Desktop/AppCapsule.Desktop.csproj`, `src/AppCapsule.Desktop/App.axaml.cs`, `tests/AppCapsule.Windows.Tests/**`, `tests/AppCapsule.Desktop.Tests/**` | `antigravity/M4-01B-desktop-windows` | `Ready (Local)` | `Local` |
+| *(empty — all planned Milestone 1–4 engineering tasks completed or active under Cloud `M4-02A`)* | — | — | — | — | — | — |
 
 ---
 
@@ -45,3 +45,4 @@ These tasks live inside cross-platform `net10.0` projects or documentation with 
 | **M3-02B** | `WindowsSandboxProcessRunner`, `WindowsSandboxAvailability`, `WindowsSandboxVerificationService` & `capsule verify-sandbox` CLI | `antigravity` | PR #10 (`antigravity/M3-02B-wsb-runner`) | `Done` | `Local` |
 | **M1P-01** | Milestone 1 CLI UX & noise polish (conditional `system-dev-packages` note, deduplicated `Post-Restore Checklist:` / locks on `--yes`, vendor task filter, PowerShell version probe) | `antigravity` | PR #12 (`antigravity/M1P-01-cli-ux-polish`) | `Done` | `Local` |
 | **M4-01A** | Avalonia Desktop MVVM core & cross-platform UI shell (`AppCapsule.Desktop` 5 views + ViewModels bound to Core interfaces; DI seams) | `cloud` | PR #11 (`cloud/M4-01A-desktop-mvvm`) | `Done` | `Cloud` |
+| **M4-01B** | Windows Desktop integration (system tray drift monitor, UAC `--elevated-worker` handoff, `capsule schedule` Task Scheduler integration, `WindowsDesktopPlatformBridge`, & `win-x64` release publish verification) | `antigravity` | `antigravity/M4-01B-desktop-windows` | `Done` | `Local` |
