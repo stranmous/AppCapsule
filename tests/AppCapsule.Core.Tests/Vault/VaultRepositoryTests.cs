@@ -272,7 +272,7 @@ public sealed class VaultRepositoryTests : IDisposable
             MachineId = "mach-01",
             Hostname = "OLD-HOST",
             WindowsVersion = "10.0.26300.9974",
-            Username = "Waqas",
+            Username = "Alice",
             IsOfflineSource = false,
             FirstSeenUtc = firstSeen
         };
@@ -283,7 +283,7 @@ public sealed class VaultRepositoryTests : IDisposable
             {
                 Hostname = "NEW-HOST",
                 WindowsVersion = "10.0.26300.9999",
-                Username = "WaqasAdmin",
+                Username = "AliceAdmin",
                 IsOfflineSource = true,
                 FirstSeenUtc = firstSeen.AddDays(5)
             },
@@ -331,7 +331,7 @@ public sealed class VaultRepositoryTests : IDisposable
             Assert.True(await reader.ReadAsync(ct));
             Assert.Equal("NEW-HOST", reader.GetString(0));
             Assert.Equal("10.0.26300.9999", reader.GetString(1));
-            Assert.Equal("WaqasAdmin", reader.GetString(2));
+            Assert.Equal("AliceAdmin", reader.GetString(2));
             Assert.Equal(1, reader.GetInt64(3));
             Assert.Equal(firstSeen, DateTimeOffset.Parse(reader.GetString(4), CultureInfo.InvariantCulture));
         }
@@ -608,7 +608,7 @@ public sealed class VaultRepositoryTests : IDisposable
             Kind = SnapshotKind.Rescue,
             Label = "rescue-drive-d",
             Pinned = true,
-            SourceRoot = @"D:\Users\Waqas",
+            SourceRoot = @"D:\Users\Alice",
             CreatedUtc = created,
             TotalRawBytes = payload.Length,
             TotalStoredBytes = blob.CompressedSizeBytes
@@ -841,7 +841,7 @@ public sealed class VaultRepositoryTests : IDisposable
         MachineId = machineId,
         Hostname = "WORKSTATION",
         WindowsVersion = "10.0.26300.9974",
-        Username = "Waqas",
+        Username = "Alice",
         IsOfflineSource = false,
         FirstSeenUtc = new DateTimeOffset(2026, 12, 1, 7, 0, 0, TimeSpan.Zero)
     };

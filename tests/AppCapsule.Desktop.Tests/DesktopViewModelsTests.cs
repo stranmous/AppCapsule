@@ -180,8 +180,8 @@ public sealed class DesktopViewModelsTests
         };
 
         await vm.InspectOfflineDriveAsync(ct);
-        Assert.Equal(["Waqas"], vm.DiscoveredUsers);
-        Assert.Equal("Waqas", vm.SelectedRescueUser);
+        Assert.Equal(["Alice"], vm.DiscoveredUsers);
+        Assert.Equal("Alice", vm.SelectedRescueUser);
         Assert.Contains("rescue-wifi-profiles", vm.RecoverableAdapters);
 
         await vm.ExportRescueReportAsync(ct);
@@ -279,7 +279,7 @@ public sealed class DesktopViewModelsTests
                 RequiresElevation: true,
                 CompatibilityWarnings: ["OBS Studio 29+ recommended."],
                 Volumes: [new DesktopVolumeRemapRow("Media", "E:", volumeMappings.GetValueOrDefault("Media"))],
-                LockingProcesses: [new RestoreTargetLockInfo(4242, "obs64.exe", "OBS Studio", @"C:\Users\Waqas\AppData\Roaming\obs-studio\global.ini")],
+                LockingProcesses: [new RestoreTargetLockInfo(4242, "obs64.exe", "OBS Studio", @"C:\Users\Alice\AppData\Roaming\obs-studio\global.ini")],
                 PlannedFileOperations: 5,
                 PlannedRegistryOperations: 2));
 
@@ -308,7 +308,7 @@ public sealed class DesktopViewModelsTests
             Task.FromResult(new DesktopRescuePreview(
                 SourceRoot: sourceRoot,
                 OriginalSystemDrive: originalSystemDrive,
-                DiscoveredUsers: ["Waqas"],
+                DiscoveredUsers: ["Alice"],
                 RecoverableAdapterIds: ["obs-studio", "rescue-wifi-profiles"],
                 AccessWarning: null));
 

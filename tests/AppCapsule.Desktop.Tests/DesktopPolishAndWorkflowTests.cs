@@ -90,7 +90,7 @@ public sealed class DesktopPolishAndWorkflowTests : IDisposable
                 MachineId = "m-desktop-1",
                 Hostname = "DESKTOP-HOST",
                 WindowsVersion = "10.0.26300.9974",
-                Username = "waqas",
+                Username = "alice",
                 IsOfflineSource = false
             },
             ct);
