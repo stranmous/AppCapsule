@@ -39,7 +39,7 @@ public abstract partial class ViewModelBase : ObservableObject
         ClearError();
         try
         {
-            await action(ct).ConfigureAwait(false);
+            await action(ct);
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {

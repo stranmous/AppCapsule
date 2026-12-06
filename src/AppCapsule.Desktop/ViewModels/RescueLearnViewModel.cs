@@ -9,7 +9,7 @@ namespace AppCapsule.Desktop.ViewModels;
 /// <summary>
 /// Rescue &amp; Learn Tools view model driving Wedge B offline dead-SSD inspection/report export
 /// with folder browse buttons and dual-mode Learn App recording (Standard FSW vs Elevated ETW)
-/// with YAML draft preview (Spec §8.9).
+/// with YAML draft preview (Spec Â§8.9).
 /// </summary>
 public sealed partial class RescueLearnViewModel : ViewModelBase
 {
@@ -72,7 +72,7 @@ public sealed partial class RescueLearnViewModel : ViewModelBase
     public Task BrowseSourceRootAsync(CancellationToken ct = default) => RunSafeAsync(async token =>
     {
         var picked = await _platformBridge.PickFolderAsync("Select Offline Windows Drive or User Root", SourceRoot, token)
-            .ConfigureAwait(false);
+            ;
         if (!string.IsNullOrWhiteSpace(picked))
         {
             SourceRoot = picked;
@@ -83,7 +83,7 @@ public sealed partial class RescueLearnViewModel : ViewModelBase
     public Task BrowseRescueOutputDirectoryAsync(CancellationToken ct = default) => RunSafeAsync(async token =>
     {
         var picked = await _platformBridge.PickFolderAsync("Select Rescue Report Output Folder", RescueOutputDirectory, token)
-            .ConfigureAwait(false);
+            ;
         if (!string.IsNullOrWhiteSpace(picked))
         {
             RescueOutputDirectory = picked;
@@ -102,7 +102,7 @@ public sealed partial class RescueLearnViewModel : ViewModelBase
         var preview = await _vaultService.InspectOfflineDriveAsync(
             SourceRoot.Trim(),
             string.IsNullOrWhiteSpace(OriginalSystemDrive) ? "C:" : OriginalSystemDrive.Trim(),
-            token).ConfigureAwait(false);
+            token);
 
         DiscoveredUsers.Clear();
         foreach (var user in preview.DiscoveredUsers)
@@ -142,7 +142,7 @@ public sealed partial class RescueLearnViewModel : ViewModelBase
             SelectedRescueUser,
             string.IsNullOrWhiteSpace(OriginalSystemDrive) ? "C:" : OriginalSystemDrive.Trim(),
             outDir,
-            token).ConfigureAwait(false);
+            token);
         StatusMessage = result.Message;
         if (!result.Succeeded)
         {
@@ -167,7 +167,7 @@ public sealed partial class RescueLearnViewModel : ViewModelBase
             LearnAppName.Trim(),
             string.IsNullOrWhiteSpace(LearnExecutablePath) ? null : LearnExecutablePath.Trim(),
             mode,
-            token).ConfigureAwait(false);
+            token);
 
         DraftYamlPreview = draft.YamlText;
         StatusMessage = draft.Validation.IsValid

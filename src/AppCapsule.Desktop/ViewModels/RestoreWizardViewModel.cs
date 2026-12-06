@@ -33,7 +33,7 @@ public sealed partial class EditableVolumeRemapViewModel : ObservableObject
 /// <summary>
 /// Interactive Restore &amp; Sandbox Wizard view model with vault Snapshot Picker,
 /// step-by-step readiness indicators, volume remapping, Restart Manager lock alerts,
-/// Windows Sandbox verification, UAC elevation status, and transactional apply/undo (Spec §8.9).
+/// Windows Sandbox verification, UAC elevation status, and transactional apply/undo (Spec Â§8.9).
 /// </summary>
 public sealed partial class RestoreWizardViewModel : ViewModelBase
 {
@@ -116,7 +116,7 @@ public sealed partial class RestoreWizardViewModel : ViewModelBase
     [RelayCommand]
     public Task RefreshSnapshotsAsync(CancellationToken ct = default) => RunSafeAsync(async token =>
     {
-        var snapshots = await _vaultService.LoadSnapshotsAsync(token).ConfigureAwait(false);
+        var snapshots = await _vaultService.LoadSnapshotsAsync(token);
         AvailableSnapshots.Clear();
         foreach (var snap in snapshots)
         {
@@ -138,7 +138,7 @@ public sealed partial class RestoreWizardViewModel : ViewModelBase
     public Task BrowseCapsulePathAsync(CancellationToken ct = default) => RunSafeAsync(async token =>
     {
         var picked = await _platformBridge.PickFolderAsync("Select Capsule Folder or Snapshot Source", TargetSnapshotId, token)
-            .ConfigureAwait(false);
+            ;
         if (!string.IsNullOrWhiteSpace(picked))
         {
             TargetSnapshotId = picked;
@@ -155,8 +155,8 @@ public sealed partial class RestoreWizardViewModel : ViewModelBase
         }
 
         var currentMappings = BuildVolumeMappingsDictionary();
-        var preview = await _vaultService.PreviewRestoreAsync(TargetSnapshotId.Trim(), currentMappings, token).ConfigureAwait(false);
-        var workerStatus = await _platformBridge.GetElevatedWorkerStatusAsync(token).ConfigureAwait(false);
+        var preview = await _vaultService.PreviewRestoreAsync(TargetSnapshotId.Trim(), currentMappings, token);
+        var workerStatus = await _platformBridge.GetElevatedWorkerStatusAsync(token);
 
         CompatibilityWarnings.Clear();
         foreach (var warning in preview.CompatibilityWarnings)
@@ -183,7 +183,7 @@ public sealed partial class RestoreWizardViewModel : ViewModelBase
         PlannedRegistryOperations = preview.PlannedRegistryOperations;
         ElevationNotice = RequiresElevation
             ? $"Elevated items detected (HKLM/hosts/System PATH). {workerStatus.StatusMessage}"
-            : "No elevation required — standard-user restore.";
+            : "No elevation required â€” standard-user restore.";
 
         RecomputeBlockingState();
         StatusMessage = $"Preview ready: {PlannedFileOperations} file(s), {PlannedRegistryOperations} registry key(s), {LockingProcesses.Count} lock(s).";
@@ -198,7 +198,7 @@ public sealed partial class RestoreWizardViewModel : ViewModelBase
         }
 
         var picked = await _platformBridge.PickFolderAsync($"Select target folder for volume '{row.Alias}'", row.TargetRootPath, token)
-            .ConfigureAwait(false);
+            ;
         if (!string.IsNullOrWhiteSpace(picked))
         {
             row.TargetRootPath = picked;
@@ -215,7 +215,7 @@ public sealed partial class RestoreWizardViewModel : ViewModelBase
         }
 
         var pids = LockingProcesses.Select(static p => p.Pid).Distinct().ToList();
-        var closed = await _platformBridge.TryCloseLockingProcessesAsync(pids, TimeSpan.FromSeconds(5), token).ConfigureAwait(false);
+        var closed = await _platformBridge.TryCloseLockingProcessesAsync(pids, TimeSpan.FromSeconds(5), token);
         if (closed)
         {
             LockingProcesses.Clear();
@@ -244,7 +244,7 @@ public sealed partial class RestoreWizardViewModel : ViewModelBase
                 InstallWinget = InstallWingetInSandbox,
                 VolumeMappings = BuildVolumeMappingsDictionary()
             },
-            token).ConfigureAwait(false);
+            token);
 
         SandboxVerdictSummary = report.Passed
             ? $"Sandbox PASSED ({report.AdaptersVerified.Count} verified, undo={report.UndoVerified}, {report.DurationMs} ms)."
@@ -272,7 +272,7 @@ public sealed partial class RestoreWizardViewModel : ViewModelBase
             TargetSnapshotId.Trim(),
             BuildVolumeMappingsDictionary(),
             SkipElevated,
-            token).ConfigureAwait(false);
+            token);
         StatusMessage = result.Message;
         if (!result.Succeeded)
         {
@@ -283,7 +283,7 @@ public sealed partial class RestoreWizardViewModel : ViewModelBase
     [RelayCommand]
     public Task UndoLatestRestoreAsync(CancellationToken ct = default) => RunSafeAsync(async token =>
     {
-        var result = await _vaultService.UndoLatestRestoreAsync(token).ConfigureAwait(false);
+        var result = await _vaultService.UndoLatestRestoreAsync(token);
         StatusMessage = result.Message;
         if (!result.Succeeded)
         {
