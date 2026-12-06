@@ -2,46 +2,68 @@
 
 For complete schemas, wire formats, and milestone breakdowns, see [2026-11-30-appcapsule-design.md](superpowers/specs/2026-11-30-appcapsule-design.md).
 
-## 1. Layered Solution Structure
+## 1. Layered Solution Structure (`AppCapsule.slnx`)
 
 ```text
-AppCapsule.Desktop (Avalonia Fluent UI, Milestone 4)
+AppCapsule.Desktop (`net10.0`, Avalonia 12.2.1 Fluent + CommunityToolkit.Mvvm, x:CompileBindings="True")
+        │   Services: IDesktopPlatformBridge (M4-01B Windows seam) + IDesktopVaultService
+        │   Views: Dashboard, Workstation, Snapshots & Diff, Restore & Sandbox, Rescue & Learn
         │
-AppCapsule.Cli (`capsule.exe`, System.CommandLine 2.0 + Spectre.Console)
+AppCapsule.Cli (`net10.0-windows10.0.19041.0`, `capsule.exe`, System.CommandLine 2.0 + Spectre.Console)
+        │   12 subcommands + hidden `--elevated-worker` IPC entrypoint (`PublishSingleFile=true`)
         │
         ├──▶ AppCapsule.Windows (`net10.0-windows10.0.19041.0`)
-        │      Win32 Registry, MSIX + Registry.dat, CsWin32 Restart Manager,
-        │      SQLite Online WAL Backup, System Hooks, Offline REGF Rescue, ETW, .wsb
+        │      LiveWindowsSource, Win32 Registry, MSIX + Registry.dat, CsWin32 Restart Manager,
+        │      SQLite Online WAL Backup, WindowsDpapiBlobProtector, ManagedRegfHiveReader (`Registry`),
+        │      BackupPrivilegeOfflineFileSystem (`SeBackupPrivilege`), 8 Custom Hooks,
+        │      FSW + Kernel ETW (`TraceEvent`) Learn Recorders, Authenticated Named-Pipe IPC,
+        │      WindowsSandboxRunner (`.wsb`)
         │
-        └──▶ AppCapsule.Core (`net10.0`, `IsAotCompatible=true`, pure managed)
-               YAML Adapter Loader, CAS Vault, Path Tokenizer, Secret Scanner,
-               Semantic Normalizer & Diff, 8 Primitives, Transactional Restore Planner
+        └──▶ AppCapsule.Core (`net10.0`, `IsAotCompatible=true`, pure managed, zero P/Invoke)
+               Adapters (`[YamlStaticContext]`), CAS Vault + GC, `APPCAP01` Streaming Crypto,
+               `GitDirExporter`, Path Tokenizer & Volume Remapper, `SecretScanner`,
+               Semantic Normalizer & Diff, 8 Primitives, 5-Phase Transactional Restore,
+               `OfflineDriveSource` + `RescueReportGenerator`, `LearnAdapterSynthesizer`,
+               `SandboxWsbGenerator` / `SandboxVerifyScriptRenderer` / `SandboxReportSerializer`
 ```
 
-- **`AppCapsule.Core`** has zero P/Invoke calls and zero unannotated reflection. Platform dependencies flow inward through `ICaptureSource`, `IRestoreTarget`, and `ICustomAdapterHook`.
-- **`AppCapsule.Cli`** ships as a self-contained `PublishSingleFile=true` executable (`capsule.exe`) for zero-install USB rescue portability while keeping `TraceEvent` ETW support cleanly working in CoreCLR.
+**Test Projects (`xunit.v3` + `Microsoft.Testing.Platform`):**
+- `tests/AppCapsule.Core.Tests` (`net10.0`) — Cross-platform engine, archive crypto, GC, offline rescue, learn core, and sandbox core tests.
+- `tests/AppCapsule.Desktop.Tests` (`net10.0`) — Cross-platform MVVM navigation and 5-ViewModel tests.
+- `tests/AppCapsule.Windows.Tests` (`net10.0-windows10.0.19041.0`) — Win32 Registry, DPAPI, REGF offline hive, Restart Manager, Learn FSW/ETW, named-pipe IPC, Windows Sandbox runner, and CLI end-to-end integration tests.
 
-## 2. Content-Addressable Vault (`%LOCALAPPDATA%\AppCapsule\vault\`)
+**Key Boundary Rules:**
+- `AppCapsule.Core` enforces `<IsAotCompatible>true</IsAotCompatible>` and `<TreatWarningsAsErrors>true</TreatWarningsAsErrors>` with zero unannotated runtime reflection (`YamlDotNet` `[YamlStaticContext]` + `System.Text.Json` `JsonSerializerContext`) and zero Win32 P/Invoke. Platform capabilities flow inward via interfaces (`ICaptureSource`, `IRestoreTarget`, `ICustomAdapterHook`, `IVaultBlobProtector`, `IOfflineFileSystem`, `IOfflineRegistryHiveReader`, `ISandboxProcessRunner`).
+- `AppCapsule.Desktop` stays cross-platform (`net10.0`) and delegates OS-specific capabilities through `IDesktopPlatformBridge` so Windows tray drift monitoring, Sandbox launch, Restart Manager, UAC `--elevated-worker`, and ETW plug in cleanly in `M4-01B` without changing views or ViewModels.
+- `AppCapsule.Cli` ships as a self-contained CoreCLR `PublishSingleFile=true` executable (`capsule.exe`) for zero-install USB rescue portability while retaining full `TraceEvent` ETW compatibility.
 
-- **`catalog.db`** (SQLite WAL mode): Tracks `machines`, `profiles`, `snapshots` (`manual`, `scheduled`, `pre_restore_undo`, `rescue`, `pinned`), `snapshot_adapters`, `snapshot_entries` (storing both `raw_sha256` and noise-stripped `normalized_sha256`), `blobs` (`ref_count`, `is_dpapi_protected`), and `volume_aliases`.
-- **`blobs/<aa>/<bb>/<sha256>.blob`**: Brotli-compressed deduplicated payloads.
-- **`custom-adapters/`**: User-authored or Learn-App YAML manifests that override built-in manifests by `id`.
-- **`tx/` & `staging/`**: Write-ahead restore journals and temporary detokenized staging workspaces.
+## 2. Content-Addressable Vault, Archive Crypto & Dual Export
 
-## 3. Declarative Primitives & Safety Layer
+Default vault root: `%LOCALAPPDATA%\AppCapsule\vault\` (overridable via `--vault` or `APPCAPSULE_VAULT`):
 
-1. **8 Engine Primitives (`restoreMode: merge | replace`):** `file-glob` (`replace` default, `50 MiB` cap unless `allowLargeAssets: true`), `json-subset` (JSONC span-preserving `merge`), `ini-section` (`merge`), `xml-xpath` (`merge`), `registry-subtree` (`merge`), `sqlite-kv` (`merge`), `cli-inventory`, and `path-rewrite`, plus `custom-hook`.
-2. **Canonical Path Tokenizer:** Rewrites `%APPDATA%`, `%LOCALAPPDATA%`, `%USERPROFILE%`, `%PROGRAMDATA%`, `%PROGRAMFILES%`, and non-system volumes (`{{VOLUME:<Alias>}}`) across raw backslash, JSON-escaped `\\`, forward-slash, and `file:///` URI formats.
-3. **DPAPI & Secret Hygiene:** Strips/scrubs DPAPI headers, Chromium `v10`/`v11`/`v20` blobs, PEM private keys, and sensitive keys to `[SCRUBBED_BY_APPCAPSULE]` while populating `PostRestoreChecklist`.
-4. **5-Phase Transactional Restore:**
-   1. Validate checksums, volume mappings, Restart Manager locks (`RmGetList`), compatibility, and elevation requirements.
-   2. Capture automatic `pre_restore_undo` snapshot.
-   3. Stage detokenized/merged payloads in `vault/staging/<txId>/`.
-   4. Apply atomic file swaps, registry updates, and SQLite KV upserts (`TxStatus.Applying`).
-   5. Commit (`TxStatus.Committed`) and clean staging—or automatically call `RollbackAsync` (`TxStatus.RolledBack`) on any Phase 4 error.
+- **`catalog.db`** (SQLite WAL mode, `PRAGMA foreign_keys = ON`): Tracks `machines`, `profiles`, `profile_adapters`, `snapshots` (`manual`, `scheduled`, `pre_restore_undo`, `rescue`, `pinned`), `snapshot_adapters`, `snapshot_entries` (`raw_sha256` + noise-stripped `normalized_sha256`), `blobs` (`ref_count`, `is_dpapi_protected`), and `volume_aliases`.
+- **`blobs/<aa>/<bb>/<sha256>.blob`**: Brotli-compressed deduplicated payloads. Optional raw private keys (`--include-private-keys`) are wrapped at rest via Windows DPAPI `CurrentUser` (`WindowsDpapiBlobProtector : IVaultBlobProtector`) with `is_dpapi_protected = 1`.
+- **`VaultGarbageCollector` (`capsule gc`):** Evaluates `--keep-last`, `--keep-monthly`, and `pre_restore_undo` age windows while respecting `pinned = 1` immunity; transactionally unlinks `parent_snapshot_id`, cascades deleted snapshots, recomputes exact `blobs.ref_count`, and deletes zero-ref + unindexed orphan `.blob` files.
+- **Portable `.capsule` Archives (`AppCapsule.Core.Vault.Archive`):**
+  - Unencrypted: standard ZIP (`capsule.manifest.json`, promoted `winget/config.winget` and `packages/dev-tools.json`, `payload/<adapter>/<item>/...`).
+  - Encrypted (`APPCAP01`): 48-byte binary header (`Argon2id` Suite `1`: `65536` KiB / `3` iter / `4` lanes via `Isopoh.Cryptography.Argon2`; or `HKDF-SHA256` keyfile Suite `2`) + streaming 64 KiB `AES-256-GCM` frames with `BaseNonce` XOR per-chunk nonce, 60-byte header+index+length AAD, and explicit `0xFFFFFFFF` EOF sentinel.
+- **Deterministic Git Directory Export (`GitDirExporter`, `--format git-dir`):** Emits `README.md`, `.gitignore`, `winget/config.winget`, `packages/dev-tools.json`, and sorted-key/LF-normalized `configs/<adapter_id>/...`, preserving `.git/` and failing closed on DPAPI blobs, raw private keys, unscrubbed secrets, or `rescue_only` adapters.
 
-## 4. Planned Milestone 2–4 Extensions
+## 3. Declarative Primitives, Secret Hygiene & 5-Phase Transactional Restore
 
-- **Milestone 2:** Wedge B offline dead-SSD rescue (`OfflineDriveSource` via Eric Zimmerman's managed `Registry` REGF + `.LOG1`/`.LOG2` replay and opt-in `SeBackupPrivilege`), `APPCAP01` streaming encryption (`Argon2id` / `HKDF-SHA256` + 64 KiB `AES-256-GCM`), `--format git-dir` export, and `capsule gc`.
-- **Milestone 3:** Dual-mode "Learn App" recorder (`FileSystemWatcher` + elevated Kernel ETW via `TraceEvent`), authenticated `--elevated-worker` named-pipe IPC, and Windows Sandbox `.wsb` verification.
-- **Milestone 4:** Avalonia Desktop UI (5 views), passive drift monitor, and `capsule schedule` Task Scheduler integration.
+1. **22 Built-In YAML Adapters (`adapters/`):** 12 apps (`adapters/apps/`), 8 Windows system & dev inventory adapters (`adapters/system/`), and 2 offline rescue-only adapters (`adapters/rescue/`), backed by 8 reusable primitives (`file-glob`, `json-subset` with `JsoncSpanPatcher`, `ini-section`, `xml-xpath`, `registry-subtree` with `includeValues`/`excludeValues`, `sqlite-kv` with online WAL backup, `cli-inventory`, `path-rewrite`) plus `custom-hook` (8 Windows hooks in `WindowsHookRegistry`).
+2. **Canonical Path Tokenizer & Volume Remapper:** Rewrites `%APPDATA%`, `%LOCALAPPDATA%`, `%USERPROFILE%`, `%PROGRAMDATA%`, `%PROGRAMFILES%`, `%PROGRAMFILES(X86)%`, `%WINDIR%`, non-system live volumes (`{{VOLUME:<Alias>}}`), and offline dead-drive volumes (`{{FOREIGN_VOLUME:<Letter>}}`) across raw backslash, JSON-escaped, forward-slash, and `file:///` URI formats.
+3. **Two-Layer Secret Hygiene:** Declarative adapter exclusions plus `SecretScanner` (DPAPI headers/Base64/hex, Chromium `v10`/`v11`/`v20`, PEM private keys, sensitive key names -> `[SCRUBBED_BY_APPCAPSULE]` + `PostRestoreChecklist`).
+4. **5-Phase Transactional Restore (`RestorePlanner` + `RestoreTransactionCoordinator`):**
+   1. **Validate:** Verify checksums, compatibility rules, volume mappings, Restart Manager locks (`RmGetList`), and elevation prerequisites (non-elevated runs fail fast with exit code `5` unless `--skip-elevated` filters elevated ops per-item).
+   2. **Auto-Undo Snapshot:** Persist a `SnapshotKind.PreRestoreUndo` snapshot of all target files and registry trees about to be modified.
+   3. **Stage:** Materialize detokenized/merged outputs into `vault/staging/<txId>/`.
+   4. **Apply:** Write `tx/<txId>.json` (`Applying`) and perform atomic file swaps, registry updates, and SQLite KV upserts.
+   5. **Commit / Auto-Rollback:** Mark `Committed` and clean staging—or automatically execute `RollbackAsync` (`RolledBack`) on any Phase 4 error.
+
+## 4. Wedge B Offline Rescue, Learn App ETW/IPC & Windows Sandbox
+
+- **Wedge B Offline Dead-SSD Rescue (`OfflineDriveSource` + `RescueReportGenerator`):** Reads `NTUSER.DAT`, `UsrClass.dat`, `SOFTWARE`, `SYSTEM`, and MSIX `User.dat` hives + sidecar `.LOG1`/`.LOG2` logs strictly read-only via `ManagedRegfHiveReader` (Eric Zimmerman's `Registry` + `ProcessTransactionLogs`), escalates read-only via `BackupPrivilegeOfflineFileSystem` (`SeBackupPrivilege` + `FILE_FLAG_BACKUP_SEMANTICS`) only when foreign-SID NTFS ACLs deny access, and emits `rescue-report.html` + `rescue-report.json`.
+- **Dual-Mode "Learn App" & Elevated Worker IPC (`AppCapsule.Core.Learn`, `AppCapsule.Windows.Learn`, `AppCapsule.Windows.Ipc`):** Supports non-elevated `StandardLearnRecorder` (`FileSystemWatcher` + `HKCU\Software` diff) and elevated `KernelEtwLearnRecorder` (`TraceEvent` PID-tree filtering), with `ElevatedWorkerServer`/`ElevatedWorkerClient` enforcing a strict pipe DACL (launching user SID + Administrators + SYSTEM) and one-time 256-bit handshake token; `LearnAdapterSynthesizer` filters noise, ranks candidates, auto-excludes secrets, and emits validated YAML.
+- **Windows Sandbox Verification (`AppCapsule.Core.Sandbox`, `AppCapsule.Windows.Sandbox`):** `SandboxWsbGenerator` builds `.wsb` XML (`ro-input` read-only, `rw-output` read-write, offline networking disabled by default or enabled for `--install-winget`), `SandboxVerifyScriptRenderer` renders hardened PowerShell 5.1 `verify.ps1`, `SandboxSecretPolicy` blocks private keys without `--allow-sandbox-secrets`, and `WindowsSandboxRunner` executes `WindowsSandbox.exe` and parses `sandbox-report.json` via `SandboxReportSerializer`.
+- **Remaining Milestone 4 Work (`M4-01B`):** Wiring live Windows `IDesktopPlatformBridge` implementations into `AppCapsule.Desktop`, passive tray drift monitoring, `capsule schedule` Task Scheduler integration, and release packaging.
