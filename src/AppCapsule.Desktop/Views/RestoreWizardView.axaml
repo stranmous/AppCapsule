@@ -10,51 +10,73 @@
   <ScrollViewer>
     <StackPanel Spacing="18">
       <!-- Header -->
-      <Grid ColumnDefinitions="*,Auto">
+      <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
         <StackPanel Grid.Column="0" Spacing="4">
-          <TextBlock Text="Restore &amp; Sandbox Wizard"
+          <TextBlock Text="Restore &amp; Sandbox"
                      FontSize="26"
                      FontWeight="Bold"
-                     Foreground="{DynamicResource AppTextPrimary}" />
-          <TextBlock Text="Select a vault snapshot or external .capsule archive, remap volumes, clear file locks, and verify in Windows Sandbox."
+                     Foreground="{DynamicResource AppTextPrimary}"
+                     TextWrapping="Wrap" />
+          <TextBlock Text="Preview a restore, test it safely inside Windows Sandbox, or apply it to this PC with automatic Undo protection."
                      FontSize="13"
-                     Foreground="{DynamicResource AppTextMuted}" />
+                     Foreground="{DynamicResource AppTextMuted}"
+                     TextWrapping="Wrap" />
         </StackPanel>
-        <Button Grid.Column="1"
-                Classes="danger"
-                Content="Undo Latest Restore"
-                Command="{Binding UndoLatestRestoreCommand}"
-                VerticalAlignment="Center" />
+
+        <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+          <Button Classes="pill"
+                  Content="{Binding GuideToggleLabel}"
+                  Command="{Binding ToggleGuideCommand}"
+                  ToolTip.Tip="Show or hide the plain-English explanation for this screen." />
+          <Button Classes="danger"
+                  Content="Undo Latest Restore"
+                  Command="{Binding UndoLatestRestoreCommand}"
+                  ToolTip.Tip="Modifies PC: Rolls back the last restore operation using the automatic Undo backup AppCapsule saved right before applying." />
+        </StackPanel>
       </Grid>
+
+      <!-- Collapsible "How This Works" Guide Banner -->
+      <Border Classes="guide-banner" IsVisible="{Binding ShowGuide}">
+        <StackPanel Spacing="4">
+          <TextBlock Text="How This Works — Preview First, Test in Sandbox, Auto-Undo Protected"
+                     FontSize="13"
+                     FontWeight="SemiBold"
+                     Foreground="{DynamicResource AppTextPrimary}" />
+          <TextBlock Text="Pick a save point or external .capsule file and click Preview Changes (100% read-only). Want zero risk? Click Test in Windows Sandbox to rehearse the restore in a disposable VM. When you click Apply Restore, AppCapsule automatically saves an Undo backup of your current files first."
+                     FontSize="12"
+                     Foreground="{DynamicResource AppTextMuted}"
+                     TextWrapping="Wrap" />
+        </StackPanel>
+      </Border>
 
       <!-- Step-by-Step Readiness Indicator Bar -->
       <Border Classes="card" Padding="14">
         <WrapPanel Orientation="Horizontal" ItemSpacing="10" LineSpacing="8">
-          <Border Background="{DynamicResource AppSurfaceBg}" BorderBrush="{DynamicResource AppBorderBrush}" BorderThickness="1" CornerRadius="14" Padding="12,5">
+          <Border Background="{DynamicResource AppSurfaceBg}" BorderBrush="{DynamicResource AppBorderBrush}" BorderThickness="1" CornerRadius="14" Padding="12,5" ToolTip.Tip="Green when a save point or .capsule file is selected.">
             <StackPanel Orientation="Horizontal" Spacing="6">
               <Ellipse Width="8" Height="8" Fill="{DynamicResource AppSuccessFg}" IsVisible="{Binding IsTargetReady}" VerticalAlignment="Center" />
               <Ellipse Width="8" Height="8" Fill="{DynamicResource AppWarningFg}" IsVisible="{Binding !IsTargetReady}" VerticalAlignment="Center" />
-              <TextBlock Text="1. Target Snapshot" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource AppTextPrimary}" />
+              <TextBlock Text="1. Choose Save Point" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource AppTextPrimary}" />
             </StackPanel>
           </Border>
 
-          <Border Background="{DynamicResource AppSurfaceBg}" BorderBrush="{DynamicResource AppBorderBrush}" BorderThickness="1" CornerRadius="14" Padding="12,5">
+          <Border Background="{DynamicResource AppSurfaceBg}" BorderBrush="{DynamicResource AppBorderBrush}" BorderThickness="1" CornerRadius="14" Padding="12,5" ToolTip.Tip="Green when all secondary drive letters (like D:\ or E:\) are mapped to folders on this PC.">
             <StackPanel Orientation="Horizontal" Spacing="6">
               <Ellipse Width="8" Height="8" Fill="{DynamicResource AppSuccessFg}" IsVisible="{Binding IsVolumesReady}" VerticalAlignment="Center" />
               <Ellipse Width="8" Height="8" Fill="{DynamicResource AppWarningFg}" IsVisible="{Binding !IsVolumesReady}" VerticalAlignment="Center" />
-              <TextBlock Text="2. Volume Mappings" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource AppTextPrimary}" />
+              <TextBlock Text="2. Drive Letters Ready" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource AppTextPrimary}" />
             </StackPanel>
           </Border>
 
-          <Border Background="{DynamicResource AppSurfaceBg}" BorderBrush="{DynamicResource AppBorderBrush}" BorderThickness="1" CornerRadius="14" Padding="12,5">
+          <Border Background="{DynamicResource AppSurfaceBg}" BorderBrush="{DynamicResource AppBorderBrush}" BorderThickness="1" CornerRadius="14" Padding="12,5" ToolTip.Tip="Green when no open apps are locking files that need to be restored.">
             <StackPanel Orientation="Horizontal" Spacing="6">
               <Ellipse Width="8" Height="8" Fill="{DynamicResource AppSuccessFg}" IsVisible="{Binding IsLocksReady}" VerticalAlignment="Center" />
               <Ellipse Width="8" Height="8" Fill="{DynamicResource AppDangerFg}" IsVisible="{Binding !IsLocksReady}" VerticalAlignment="Center" />
-              <TextBlock Text="3. File Locks Clear" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource AppTextPrimary}" />
+              <TextBlock Text="3. Open Apps Clear" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource AppTextPrimary}" />
             </StackPanel>
           </Border>
 
-          <Border Background="{DynamicResource AppSurfaceBg}" BorderBrush="{DynamicResource AppBorderBrush}" BorderThickness="1" CornerRadius="14" Padding="12,5">
+          <Border Background="{DynamicResource AppSurfaceBg}" BorderBrush="{DynamicResource AppBorderBrush}" BorderThickness="1" CornerRadius="14" Padding="12,5" ToolTip.Tip="Ready to test in Windows Sandbox (safe) or apply to this PC (auto-undo protected).">
             <StackPanel Orientation="Horizontal" Spacing="6">
               <Ellipse Width="8" Height="8" Fill="{DynamicResource AppAccentBrush}" VerticalAlignment="Center" />
               <TextBlock Text="4. Sandbox / Apply" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource AppTextPrimary}" />
@@ -67,16 +89,29 @@
       <Border Classes="card">
         <StackPanel Spacing="12">
           <Grid ColumnDefinitions="*,Auto">
-            <TextBlock Grid.Column="0" Text="1. Select Target Snapshot or Capsule" FontSize="16" FontWeight="SemiBold" Foreground="{DynamicResource AppTextPrimary}" />
-            <Button Grid.Column="1" Classes="pill" Content="Refresh Snapshots" Command="{Binding RefreshSnapshotsCommand}" />
+            <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+              <TextBlock Text="1. Choose Save Point or .capsule File" FontSize="16" FontWeight="SemiBold" Foreground="{DynamicResource AppTextPrimary}" />
+              <Border Classes="badge-safe" ToolTip.Tip="Selecting and previewing a save point is 100% read-only.">
+                <StackPanel Orientation="Horizontal" Spacing="5">
+                  <Ellipse Width="6" Height="6" Fill="{DynamicResource AppSuccessFg}" VerticalAlignment="Center" />
+                  <TextBlock Text="Preview is Read-Only" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource AppSuccessFg}" />
+                </StackPanel>
+              </Border>
+            </StackPanel>
+            <Button Grid.Column="1"
+                    Classes="pill"
+                    Content="Refresh Save Points"
+                    Command="{Binding RefreshSnapshotsCommand}"
+                    ToolTip.Tip="Reloads available save points from your local vault. 100% read-only." />
           </Grid>
 
           <Grid ColumnDefinitions="*,*" ColumnSpacing="12">
             <StackPanel Grid.Column="0" Spacing="4">
-              <TextBlock Text="Vault Snapshot Picker" FontSize="11" Foreground="{DynamicResource AppTextMuted}" />
+              <TextBlock Text="Pick from Your Vault" FontSize="11" Foreground="{DynamicResource AppTextMuted}" />
               <ComboBox ItemsSource="{Binding AvailableSnapshots}"
                         SelectedItem="{Binding SelectedAvailableSnapshot}"
-                        HorizontalAlignment="Stretch">
+                        HorizontalAlignment="Stretch"
+                        ToolTip.Tip="Select any save point stored in your local AppCapsule vault.">
                 <ComboBox.ItemTemplate>
                   <DataTemplate x:DataType="vm:SnapshotTimelineItem">
                     <TextBlock Text="{Binding PickerDisplay}" />
@@ -86,32 +121,45 @@
             </StackPanel>
 
             <StackPanel Grid.Column="1" Spacing="4">
-              <TextBlock Text="Snapshot ID or External .capsule Path" FontSize="11" Foreground="{DynamicResource AppTextMuted}" />
+              <TextBlock Text="Or Enter an External .capsule File Path" FontSize="11" Foreground="{DynamicResource AppTextMuted}" />
               <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8">
                 <TextBox Grid.Column="0"
                          Text="{Binding TargetSnapshotId}"
-                         PlaceholderText="Snapshot ID or C:\path\to\backup.capsule" />
-                <Button Grid.Column="1" Classes="secondary" Content="Browse..." Command="{Binding BrowseCapsulePathCommand}" />
-                <Button Grid.Column="2" Classes="primary" Content="Inspect Plan" Command="{Binding InspectTargetCommand}" />
+                         PlaceholderText="Save point ID or C:\path\to\backup.capsule"
+                         ToolTip.Tip="Filled automatically when you pick a save point on the left, or paste a path to a .capsule file from another PC." />
+                <Button Grid.Column="1"
+                        Classes="secondary"
+                        Content="Browse..."
+                        Command="{Binding BrowseCapsulePathCommand}"
+                        ToolTip.Tip="Browse for a folder or .capsule backup file." />
+                <Button Grid.Column="2"
+                        Classes="secondary"
+                        Command="{Binding InspectTargetCommand}"
+                        ToolTip.Tip="Checks which files, registry keys, drive letters, and open apps would be affected. 100% read-only — modifies nothing on your PC.">
+                  <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                    <Ellipse Width="7" Height="7" Fill="{DynamicResource AppSuccessFg}" VerticalAlignment="Center" />
+                    <TextBlock Text="Preview Changes" VerticalAlignment="Center" />
+                  </StackPanel>
+                </Button>
               </Grid>
             </StackPanel>
           </Grid>
 
           <WrapPanel Orientation="Horizontal" ItemSpacing="16" LineSpacing="6">
-            <TextBlock Text="{Binding PlannedFileOperations, StringFormat='Planned file ops: {0}'}" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource AppAccentBrush}" />
-            <TextBlock Text="{Binding PlannedRegistryOperations, StringFormat='Planned registry ops: {0}'}" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource AppAccentBrush}" />
-            <TextBlock Text="{Binding ElevationNotice}" FontSize="12" Foreground="{DynamicResource AppTextMuted}" />
+            <TextBlock Text="{Binding PlannedFileOperations, StringFormat='Files to restore: {0}'}" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource AppAccentBrush}" />
+            <TextBlock Text="{Binding PlannedRegistryOperations, StringFormat='Registry keys to restore: {0}'}" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource AppAccentBrush}" />
+            <TextBlock Text="{Binding ElevationNotice}" FontSize="12" Foreground="{DynamicResource AppTextMuted}" TextWrapping="Wrap" />
           </WrapPanel>
         </StackPanel>
       </Border>
 
-      <!-- Step 2 & 3: Volumes + Locks -->
+      <!-- Step 2 & 3: Drive Mapping + Open App Locks -->
       <Grid ColumnDefinitions="*,*" ColumnSpacing="14">
         <Border Grid.Column="0" Classes="card">
           <StackPanel Spacing="10">
-            <TextBlock Text="2. Volume Remapping" FontSize="15" FontWeight="SemiBold" Foreground="{DynamicResource AppTextPrimary}" />
+            <TextBlock Text="2. Drive Letter Mapping" FontSize="15" FontWeight="SemiBold" Foreground="{DynamicResource AppTextPrimary}" />
             <Border IsVisible="{Binding HasNoVolumeRemaps}" Background="{DynamicResource AppSubtleBg}" CornerRadius="8" Padding="12">
-              <TextBlock Text="No custom volume remaps required for this snapshot." FontSize="12" Foreground="{DynamicResource AppTextMuted}" />
+              <TextBlock Text="No extra drive letters need remapping for this save point." FontSize="12" Foreground="{DynamicResource AppTextMuted}" TextWrapping="Wrap" />
             </Border>
             <ItemsControl ItemsSource="{Binding VolumeRemapRows}">
               <ItemsControl.ItemTemplate>
@@ -121,12 +169,13 @@
                       <TextBlock Text="{Binding Alias}" FontWeight="SemiBold" FontSize="12" Foreground="{DynamicResource AppTextPrimary}" />
                       <TextBlock Text="{Binding LastDriveLetter}" FontSize="11" Foreground="{DynamicResource AppTextMuted}" />
                     </StackPanel>
-                    <TextBox Grid.Column="1" Text="{Binding TargetRootPath}" PlaceholderText="e.g. E:\" />
+                    <TextBox Grid.Column="1" Text="{Binding TargetRootPath}" PlaceholderText="e.g. E:\" ToolTip.Tip="Enter the destination drive letter or folder on this PC for this volume." />
                     <Button Grid.Column="2"
                             Classes="secondary"
                             Content="Browse..."
                             Command="{Binding #Root.((vm:RestoreWizardViewModel)DataContext).BrowseVolumeTargetCommand}"
-                            CommandParameter="{Binding}" />
+                            CommandParameter="{Binding}"
+                            ToolTip.Tip="Pick a destination folder on this PC for this secondary drive." />
                   </Grid>
                 </DataTemplate>
               </ItemsControl.ItemTemplate>
@@ -137,16 +186,17 @@
         <Border Grid.Column="1" Classes="card">
           <StackPanel Spacing="10">
             <Grid ColumnDefinitions="*,Auto">
-              <TextBlock Grid.Column="0" Text="3. Restart Manager File Locks" FontSize="15" FontWeight="SemiBold" Foreground="{DynamicResource AppTextPrimary}" />
+              <TextBlock Grid.Column="0" Text="3. Open Apps Locking Files" FontSize="15" FontWeight="SemiBold" Foreground="{DynamicResource AppTextPrimary}" />
               <Button Grid.Column="1"
                       Classes="danger"
                       Content="Close Locking Apps"
                       IsVisible="{Binding HasLockingProcesses}"
-                      Command="{Binding CloseLockingAppsCommand}" />
+                      Command="{Binding CloseLockingAppsCommand}"
+                      ToolTip.Tip="Sends a clean close signal to apps currently holding open files that need to be restored." />
             </Grid>
 
             <Border IsVisible="{Binding HasNoLockingProcesses}" Background="{DynamicResource AppSuccessBg}" CornerRadius="8" Padding="12">
-              <TextBlock Text="No running processes are locking restore targets." FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource AppSuccessFg}" />
+              <TextBlock Text="All clear — no open apps are locking restore targets." FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource AppSuccessFg}" TextWrapping="Wrap" />
             </Border>
 
             <ItemsControl ItemsSource="{Binding LockingProcesses}">
@@ -168,20 +218,47 @@
       <!-- Step 4: Sandbox & Transactional Apply -->
       <Border Classes="card">
         <StackPanel Spacing="12">
-          <TextBlock Text="4. Execute Restore or Verify in Windows Sandbox" FontSize="16" FontWeight="SemiBold" Foreground="{DynamicResource AppTextPrimary}" />
+          <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10">
+            <TextBlock Grid.Column="0" Text="4. Test in Sandbox or Apply to This PC" FontSize="16" FontWeight="SemiBold" Foreground="{DynamicResource AppTextPrimary}" VerticalAlignment="Center" />
+            <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8">
+              <Border Classes="badge-safe" ToolTip.Tip="Testing in Windows Sandbox runs inside an isolated disposable VM and never touches your real PC.">
+                <StackPanel Orientation="Horizontal" Spacing="5">
+                  <Ellipse Width="6" Height="6" Fill="{DynamicResource AppSuccessFg}" VerticalAlignment="Center" />
+                  <TextBlock Text="Sandbox: Safe / Isolated" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource AppSuccessFg}" />
+                </StackPanel>
+              </Border>
+              <Border Classes="badge-write" ToolTip.Tip="Apply Restore writes settings to this PC, and automatically creates an Undo backup right before making any change.">
+                <StackPanel Orientation="Horizontal" Spacing="5">
+                  <Ellipse Width="6" Height="6" Fill="{DynamicResource AppWarningFg}" VerticalAlignment="Center" />
+                  <TextBlock Text="Apply: Modifies PC • Auto-Undo Protected" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource AppWarningFg}" />
+                </StackPanel>
+              </Border>
+            </StackPanel>
+          </Grid>
+
           <WrapPanel Orientation="Horizontal" ItemSpacing="16" LineSpacing="8">
-            <CheckBox Content="Skip elevated items (HKLM / hosts / System PATH)" IsChecked="{Binding SkipElevated}" />
-            <CheckBox Content="Install Winget inside Windows Sandbox" IsChecked="{Binding InstallWingetInSandbox}" />
+            <CheckBox Content="Skip Admin-only items (HKLM / hosts / System PATH)"
+                      IsChecked="{Binding SkipElevated}"
+                      ToolTip.Tip="Check this to restore only your user-level app settings without triggering a Windows Administrator (UAC) prompt." />
+            <CheckBox Content="Install Winget inside Windows Sandbox"
+                      IsChecked="{Binding InstallWingetInSandbox}"
+                      ToolTip.Tip="Optional: enables network access inside Windows Sandbox to test reinstalling apps via Winget (takes longer)." />
           </WrapPanel>
 
           <StackPanel Orientation="Horizontal" Spacing="10">
             <Button Classes="primary"
                     Content="Apply Restore"
                     IsEnabled="{Binding CanApplyRestore}"
-                    Command="{Binding ApplyRestoreCommand}" />
+                    Command="{Binding ApplyRestoreCommand}"
+                    ToolTip.Tip="Modifies PC (Auto-Undo Protected): Restores the selected save point's app configs and settings to this PC. AppCapsule automatically saves a full Undo backup first so you can roll back in one click." />
             <Button Classes="secondary"
-                    Content="Test in Windows Sandbox"
-                    Command="{Binding TestInSandboxCommand}" />
+                    Command="{Binding TestInSandboxCommand}"
+                    ToolTip.Tip="Read-Only / Safe: Launches a disposable Windows Sandbox VM to test restoring and undoing this save point without touching a single file on your real PC.">
+              <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                <Ellipse Width="7" Height="7" Fill="{DynamicResource AppSuccessFg}" VerticalAlignment="Center" />
+                <TextBlock Text="Test in Windows Sandbox" VerticalAlignment="Center" />
+              </StackPanel>
+            </Button>
           </StackPanel>
 
           <Border Background="{DynamicResource AppSurfaceBg}" BorderBrush="{DynamicResource AppBorderBrush}" BorderThickness="1" CornerRadius="8" Padding="12">

@@ -90,6 +90,28 @@
       <Setter Property="BoxShadow" Value="0 2 8 0 #14000000" />
     </Style>
 
+    <!-- Plain-English "How This Works" Guide Banner -->
+    <Style Selector="Border.guide-banner">
+      <Setter Property="Background" Value="{DynamicResource AppAccentSubtleBg}" />
+      <Setter Property="BorderBrush" Value="{DynamicResource AppAccentBrush}" />
+      <Setter Property="BorderThickness" Value="4,1,1,1" />
+      <Setter Property="CornerRadius" Value="10" />
+      <Setter Property="Padding" Value="14,12" />
+    </Style>
+
+    <!-- Option 2 Safety Signaling Pills -->
+    <Style Selector="Border.badge-safe">
+      <Setter Property="Background" Value="{DynamicResource AppSuccessBg}" />
+      <Setter Property="CornerRadius" Value="10" />
+      <Setter Property="Padding" Value="8,3" />
+    </Style>
+
+    <Style Selector="Border.badge-write">
+      <Setter Property="Background" Value="{DynamicResource AppWarningBg}" />
+      <Setter Property="CornerRadius" Value="10" />
+      <Setter Property="Padding" Value="8,3" />
+    </Style>
+
     <!-- Custom Styled ListBox (eliminates default gray Avalonia ListBox background) -->
     <Style Selector="ListBox.capsule-list">
       <Setter Property="Background" Value="Transparent" />

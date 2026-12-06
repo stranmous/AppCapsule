@@ -11,17 +11,42 @@
       <!-- Header -->
       <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
         <StackPanel Grid.Column="0" Spacing="4">
-          <TextBlock Text="Schedule &amp; Automation"
+          <TextBlock Text="Auto-Backups"
                      FontSize="26"
                      FontWeight="Bold"
-                     Foreground="{DynamicResource AppTextPrimary}" />
-          <TextBlock Text="Manage Windows Task Scheduler jobs for automated drift monitoring and unattended workstation snapshots."
+                     Foreground="{DynamicResource AppTextPrimary}"
+                     TextWrapping="Wrap" />
+          <TextBlock Text="Set up automatic Windows Task Scheduler jobs so your PC backs itself up and alerts you when settings change."
                      FontSize="13"
-                     TextWrapping="Wrap"
-                     Foreground="{DynamicResource AppTextMuted}" />
+                     Foreground="{DynamicResource AppTextMuted}"
+                     TextWrapping="Wrap" />
         </StackPanel>
-        <Button Grid.Column="1" Classes="secondary" Content="Refresh Status" Command="{Binding RefreshCommand}" VerticalAlignment="Center" />
+
+        <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+          <Button Classes="pill"
+                  Content="{Binding GuideToggleLabel}"
+                  Command="{Binding ToggleGuideCommand}"
+                  ToolTip.Tip="Show or hide the plain-English explanation for this screen." />
+          <Button Classes="secondary"
+                  Content="Refresh Status"
+                  Command="{Binding RefreshCommand}"
+                  ToolTip.Tip="Reads the current enabled/paused state of AppCapsule's scheduled tasks from Windows. 100% read-only." />
+        </StackPanel>
       </Grid>
+
+      <!-- Collapsible "How This Works" Guide Banner -->
+      <Border Classes="guide-banner" IsVisible="{Binding ShowGuide}">
+        <StackPanel Spacing="4">
+          <TextBlock Text="How This Works — Hands-Free Protection via Windows Task Scheduler"
+                     FontSize="13"
+                     FontWeight="SemiBold"
+                     Foreground="{DynamicResource AppTextPrimary}" />
+          <TextBlock Text="Settings Drift Check runs quietly in the background to spot config changes, while Automatic Save Points captures fresh backups on your schedule (for example, every 24 hours). Enabling or disabling a job updates your Windows Task Scheduler."
+                     FontSize="12"
+                     Foreground="{DynamicResource AppTextMuted}"
+                     TextWrapping="Wrap" />
+        </StackPanel>
+      </Border>
 
       <!-- Bridge Unavailable Banner -->
       <Border IsVisible="{Binding !IsScheduleBridgeAvailable}"
@@ -33,7 +58,8 @@
         <TextBlock Text="Windows Task Scheduler bridge is not active on this host. Controls remain testable in preview mode."
                    FontSize="12"
                    FontWeight="SemiBold"
-                   Foreground="{DynamicResource AppWarningFg}" />
+                   Foreground="{DynamicResource AppWarningFg}"
+                   TextWrapping="Wrap" />
       </Border>
 
       <!-- Two-Column Automation Cards -->
@@ -41,16 +67,16 @@
         <!-- DriftCheck Card -->
         <Border Grid.Column="0" Classes="card">
           <StackPanel Spacing="14">
-            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10">
+            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
               <StackPanel Grid.Column="0" Spacing="2">
-                <TextBlock Text="\AppCapsule\DriftCheck" FontSize="16" FontWeight="SemiBold" Foreground="{DynamicResource AppTextPrimary}" />
-                <TextBlock Text="Checks live workstation configs against latest snapshot." FontSize="12" TextWrapping="Wrap" Foreground="{DynamicResource AppTextMuted}" />
+                <TextBlock Text="Settings Drift Check" FontSize="16" FontWeight="SemiBold" Foreground="{DynamicResource AppTextPrimary}" />
+                <TextBlock Text="Quietly checks if your app configs changed since your last save point." FontSize="12" Foreground="{DynamicResource AppTextMuted}" TextWrapping="Wrap" />
               </StackPanel>
               <Panel Grid.Column="1" VerticalAlignment="Top">
-                <Border IsVisible="{Binding DriftCheckEnabled}" Background="{DynamicResource AppSuccessBg}" CornerRadius="12" Padding="10,4">
+                <Border IsVisible="{Binding DriftCheckEnabled}" Background="{DynamicResource AppSuccessBg}" CornerRadius="12" Padding="10,4" ToolTip.Tip="This scheduled job is currently active in Windows Task Scheduler.">
                   <TextBlock Text="{Binding DriftBadgeText}" FontSize="11" FontWeight="Bold" Foreground="{DynamicResource AppSuccessFg}" />
                 </Border>
-                <Border IsVisible="{Binding !DriftCheckEnabled}" Background="{DynamicResource AppNoiseBg}" CornerRadius="12" Padding="10,4">
+                <Border IsVisible="{Binding !DriftCheckEnabled}" Background="{DynamicResource AppNoiseBg}" CornerRadius="12" Padding="10,4" ToolTip.Tip="This scheduled job is paused and will not run automatically.">
                   <TextBlock Text="{Binding DriftBadgeText}" FontSize="11" FontWeight="Bold" Foreground="{DynamicResource AppNoiseFg}" />
                 </Border>
               </Panel>
@@ -58,18 +84,18 @@
 
             <!-- Quick Interval Preset Chips -->
             <StackPanel Spacing="6">
-              <TextBlock Text="QUICK INTERVAL PRESETS" FontSize="10" FontWeight="SemiBold" Foreground="{DynamicResource AppTextMuted}" />
+              <TextBlock Text="HOW OFTEN TO CHECK" FontSize="10" FontWeight="SemiBold" Foreground="{DynamicResource AppTextMuted}" />
               <WrapPanel Orientation="Horizontal" ItemSpacing="8" LineSpacing="6">
-                <Button Classes="pill" Classes.active="{Binding IsDrift6h}" Content="6h" Command="{Binding SetDriftPresetCommand}">
+                <Button Classes="pill" Classes.active="{Binding IsDrift6h}" Content="Every 6h" Command="{Binding SetDriftPresetCommand}" ToolTip.Tip="Set check interval to every 6 hours.">
                   <Button.CommandParameter><sys:Int32>6</sys:Int32></Button.CommandParameter>
                 </Button>
-                <Button Classes="pill" Classes.active="{Binding IsDrift12h}" Content="12h" Command="{Binding SetDriftPresetCommand}">
+                <Button Classes="pill" Classes.active="{Binding IsDrift12h}" Content="Every 12h" Command="{Binding SetDriftPresetCommand}" ToolTip.Tip="Set check interval to twice a day (every 12 hours).">
                   <Button.CommandParameter><sys:Int32>12</sys:Int32></Button.CommandParameter>
                 </Button>
-                <Button Classes="pill" Classes.active="{Binding IsDrift24h}" Content="24h Daily" Command="{Binding SetDriftPresetCommand}">
+                <Button Classes="pill" Classes.active="{Binding IsDrift24h}" Content="Daily (24h)" Command="{Binding SetDriftPresetCommand}" ToolTip.Tip="Set check interval to once per day (24 hours).">
                   <Button.CommandParameter><sys:Int32>24</sys:Int32></Button.CommandParameter>
                 </Button>
-                <Button Classes="pill" Classes.active="{Binding IsDrift168h}" Content="168h Weekly" Command="{Binding SetDriftPresetCommand}">
+                <Button Classes="pill" Classes.active="{Binding IsDrift168h}" Content="Weekly (168h)" Command="{Binding SetDriftPresetCommand}" ToolTip.Tip="Set check interval to once per week (168 hours).">
                   <Button.CommandParameter><sys:Int32>168</sys:Int32></Button.CommandParameter>
                 </Button>
               </WrapPanel>
@@ -77,18 +103,30 @@
 
             <Grid ColumnDefinitions="150,*" ColumnSpacing="10">
               <StackPanel Grid.Column="0" Spacing="4">
-                <TextBlock Text="Interval (Hours)" FontSize="11" Foreground="{DynamicResource AppTextMuted}" />
-                <NumericUpDown Minimum="1" Maximum="168" Value="{Binding DriftCheckIntervalHours}" />
+                <TextBlock Text="Custom Hours (1–168)" FontSize="11" Foreground="{DynamicResource AppTextMuted}" />
+                <NumericUpDown Minimum="1" Maximum="168" Value="{Binding DriftCheckIntervalHours}" ToolTip.Tip="Enter any custom interval between 1 and 168 hours." />
               </StackPanel>
               <StackPanel Grid.Column="1" Spacing="4">
                 <TextBlock Text="Profile (Optional)" FontSize="11" Foreground="{DynamicResource AppTextMuted}" />
-                <TextBox Text="{Binding DriftCheckProfile}" PlaceholderText="e.g. dev-workstation" />
+                <TextBox Text="{Binding DriftCheckProfile}" PlaceholderText="e.g. Default Workstation" ToolTip.Tip="Optional workstation profile name to monitor." />
               </StackPanel>
             </Grid>
 
-            <StackPanel Orientation="Horizontal" Spacing="10">
-              <Button Classes="primary" Content="Enable DriftCheck" Command="{Binding EnableDriftCheckCommand}" />
-              <Button Classes="secondary" Content="Disable" Command="{Binding DisableDriftCheckCommand}" />
+            <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
+              <Button Classes="primary"
+                      Content="Enable Drift Check"
+                      Command="{Binding EnableDriftCheckCommand}"
+                      ToolTip.Tip="Modifies PC (Task Scheduler): Creates or updates the \AppCapsule\DriftCheck Windows scheduled task." />
+              <Button Classes="secondary"
+                      Content="Disable"
+                      Command="{Binding DisableDriftCheckCommand}"
+                      ToolTip.Tip="Modifies PC (Task Scheduler): Disables the \AppCapsule\DriftCheck scheduled task." />
+              <Border Classes="badge-write" ToolTip.Tip="Enable/Disable updates your Windows Task Scheduler jobs.">
+                <StackPanel Orientation="Horizontal" Spacing="5">
+                  <Ellipse Width="6" Height="6" Fill="{DynamicResource AppWarningFg}" VerticalAlignment="Center" />
+                  <TextBlock Text="Updates Scheduler" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource AppWarningFg}" />
+                </StackPanel>
+              </Border>
             </StackPanel>
 
             <Border Background="{DynamicResource AppSurfaceBg}" BorderBrush="{DynamicResource AppBorderBrush}" BorderThickness="1" CornerRadius="8" Padding="10">
@@ -100,16 +138,16 @@
         <!-- AutoSnapshot Card -->
         <Border Grid.Column="1" Classes="card">
           <StackPanel Spacing="14">
-            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10">
+            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
               <StackPanel Grid.Column="0" Spacing="2">
-                <TextBlock Text="\AppCapsule\AutoSnapshot" FontSize="16" FontWeight="SemiBold" Foreground="{DynamicResource AppTextPrimary}" />
-                <TextBlock Text="Captures scheduled deduplicated workstation snapshots." FontSize="12" TextWrapping="Wrap" Foreground="{DynamicResource AppTextMuted}" />
+                <TextBlock Text="Automatic Save Points" FontSize="16" FontWeight="SemiBold" Foreground="{DynamicResource AppTextPrimary}" />
+                <TextBlock Text="Automatically saves a fresh backup of your tracked apps on a schedule." FontSize="12" Foreground="{DynamicResource AppTextMuted}" TextWrapping="Wrap" />
               </StackPanel>
               <Panel Grid.Column="1" VerticalAlignment="Top">
-                <Border IsVisible="{Binding AutoSnapshotEnabled}" Background="{DynamicResource AppSuccessBg}" CornerRadius="12" Padding="10,4">
+                <Border IsVisible="{Binding AutoSnapshotEnabled}" Background="{DynamicResource AppSuccessBg}" CornerRadius="12" Padding="10,4" ToolTip.Tip="This scheduled job is currently active in Windows Task Scheduler.">
                   <TextBlock Text="{Binding AutoSnapshotBadgeText}" FontSize="11" FontWeight="Bold" Foreground="{DynamicResource AppSuccessFg}" />
                 </Border>
-                <Border IsVisible="{Binding !AutoSnapshotEnabled}" Background="{DynamicResource AppNoiseBg}" CornerRadius="12" Padding="10,4">
+                <Border IsVisible="{Binding !AutoSnapshotEnabled}" Background="{DynamicResource AppNoiseBg}" CornerRadius="12" Padding="10,4" ToolTip.Tip="This scheduled job is paused and will not run automatically.">
                   <TextBlock Text="{Binding AutoSnapshotBadgeText}" FontSize="11" FontWeight="Bold" Foreground="{DynamicResource AppNoiseFg}" />
                 </Border>
               </Panel>
@@ -117,18 +155,18 @@
 
             <!-- Quick Interval Preset Chips -->
             <StackPanel Spacing="6">
-              <TextBlock Text="QUICK INTERVAL PRESETS" FontSize="10" FontWeight="SemiBold" Foreground="{DynamicResource AppTextMuted}" />
+              <TextBlock Text="HOW OFTEN TO BACK UP" FontSize="10" FontWeight="SemiBold" Foreground="{DynamicResource AppTextMuted}" />
               <WrapPanel Orientation="Horizontal" ItemSpacing="8" LineSpacing="6">
-                <Button Classes="pill" Classes.active="{Binding IsAuto6h}" Content="6h" Command="{Binding SetAutoSnapshotPresetCommand}">
+                <Button Classes="pill" Classes.active="{Binding IsAuto6h}" Content="Every 6h" Command="{Binding SetAutoSnapshotPresetCommand}" ToolTip.Tip="Set auto-backup interval to every 6 hours.">
                   <Button.CommandParameter><sys:Int32>6</sys:Int32></Button.CommandParameter>
                 </Button>
-                <Button Classes="pill" Classes.active="{Binding IsAuto12h}" Content="12h" Command="{Binding SetAutoSnapshotPresetCommand}">
+                <Button Classes="pill" Classes.active="{Binding IsAuto12h}" Content="Every 12h" Command="{Binding SetAutoSnapshotPresetCommand}" ToolTip.Tip="Set auto-backup interval to twice a day (every 12 hours).">
                   <Button.CommandParameter><sys:Int32>12</sys:Int32></Button.CommandParameter>
                 </Button>
-                <Button Classes="pill" Classes.active="{Binding IsAuto24h}" Content="24h Daily" Command="{Binding SetAutoSnapshotPresetCommand}">
+                <Button Classes="pill" Classes.active="{Binding IsAuto24h}" Content="Daily (24h)" Command="{Binding SetAutoSnapshotPresetCommand}" ToolTip.Tip="Set auto-backup interval to once per day (24 hours).">
                   <Button.CommandParameter><sys:Int32>24</sys:Int32></Button.CommandParameter>
                 </Button>
-                <Button Classes="pill" Classes.active="{Binding IsAuto168h}" Content="168h Weekly" Command="{Binding SetAutoSnapshotPresetCommand}">
+                <Button Classes="pill" Classes.active="{Binding IsAuto168h}" Content="Weekly (168h)" Command="{Binding SetAutoSnapshotPresetCommand}" ToolTip.Tip="Set auto-backup interval to once per week (168 hours).">
                   <Button.CommandParameter><sys:Int32>168</sys:Int32></Button.CommandParameter>
                 </Button>
               </WrapPanel>
@@ -136,18 +174,30 @@
 
             <Grid ColumnDefinitions="150,*" ColumnSpacing="10">
               <StackPanel Grid.Column="0" Spacing="4">
-                <TextBlock Text="Interval (Hours)" FontSize="11" Foreground="{DynamicResource AppTextMuted}" />
-                <NumericUpDown Minimum="1" Maximum="168" Value="{Binding AutoSnapshotIntervalHours}" />
+                <TextBlock Text="Custom Hours (1–168)" FontSize="11" Foreground="{DynamicResource AppTextMuted}" />
+                <NumericUpDown Minimum="1" Maximum="168" Value="{Binding AutoSnapshotIntervalHours}" ToolTip.Tip="Enter any custom interval between 1 and 168 hours." />
               </StackPanel>
               <StackPanel Grid.Column="1" Spacing="4">
                 <TextBlock Text="Profile (Optional)" FontSize="11" Foreground="{DynamicResource AppTextMuted}" />
-                <TextBox Text="{Binding AutoSnapshotProfile}" PlaceholderText="e.g. dev-workstation" />
+                <TextBox Text="{Binding AutoSnapshotProfile}" PlaceholderText="e.g. Default Workstation" ToolTip.Tip="Optional workstation profile name to back up." />
               </StackPanel>
             </Grid>
 
-            <StackPanel Orientation="Horizontal" Spacing="10">
-              <Button Classes="primary" Content="Enable AutoSnapshot" Command="{Binding EnableAutoSnapshotCommand}" />
-              <Button Classes="secondary" Content="Disable" Command="{Binding DisableAutoSnapshotCommand}" />
+            <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
+              <Button Classes="primary"
+                      Content="Enable Auto-Backups"
+                      Command="{Binding EnableAutoSnapshotCommand}"
+                      ToolTip.Tip="Modifies PC (Task Scheduler): Creates or updates the \AppCapsule\AutoSnapshot Windows scheduled task." />
+              <Button Classes="secondary"
+                      Content="Disable"
+                      Command="{Binding DisableAutoSnapshotCommand}"
+                      ToolTip.Tip="Modifies PC (Task Scheduler): Disables the \AppCapsule\AutoSnapshot scheduled task." />
+              <Border Classes="badge-write" ToolTip.Tip="Enable/Disable updates your Windows Task Scheduler jobs.">
+                <StackPanel Orientation="Horizontal" Spacing="5">
+                  <Ellipse Width="6" Height="6" Fill="{DynamicResource AppWarningFg}" VerticalAlignment="Center" />
+                  <TextBlock Text="Updates Scheduler" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource AppWarningFg}" />
+                </StackPanel>
+              </Border>
             </StackPanel>
 
             <Border Background="{DynamicResource AppSurfaceBg}" BorderBrush="{DynamicResource AppBorderBrush}" BorderThickness="1" CornerRadius="8" Padding="10">

@@ -8,35 +8,73 @@
   <ScrollViewer>
     <StackPanel Spacing="20">
       <!-- Header -->
-      <StackPanel Spacing="4">
-        <TextBlock Text="Rescue &amp; Learn Tools"
-                   FontSize="26"
-                   FontWeight="Bold"
-                   Foreground="{DynamicResource AppTextPrimary}" />
-        <TextBlock Text="Recover configurations from unbootable offline Windows drives (Wedge B) or record new YAML adapters."
-                   FontSize="13"
-                   Foreground="{DynamicResource AppTextMuted}" />
-      </StackPanel>
+      <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+        <StackPanel Grid.Column="0" Spacing="4">
+          <TextBlock Text="Dead-PC Rescue &amp; Learn"
+                     FontSize="26"
+                     FontWeight="Bold"
+                     Foreground="{DynamicResource AppTextPrimary}"
+                     TextWrapping="Wrap" />
+          <TextBlock Text="Recover app settings from an unbootable Windows drive (read-only) or teach AppCapsule how to back up a new app."
+                     FontSize="13"
+                     Foreground="{DynamicResource AppTextMuted}"
+                     TextWrapping="Wrap" />
+        </StackPanel>
+        <Button Grid.Column="1"
+                Classes="pill"
+                Content="{Binding GuideToggleLabel}"
+                Command="{Binding ToggleGuideCommand}"
+                VerticalAlignment="Center"
+                ToolTip.Tip="Show or hide the plain-English explanation for this screen." />
+      </Grid>
 
-      <!-- Card 1: Dead-SSD Offline Rescue -->
+      <!-- Collapsible "How This Works" Guide Banner -->
+      <Border Classes="guide-banner" IsVisible="{Binding ShowGuide}">
+        <StackPanel Spacing="4">
+          <TextBlock Text="How This Works — Offline Drive Recovery &amp; Custom App Rules"
+                     FontSize="13"
+                     FontWeight="SemiBold"
+                     Foreground="{DynamicResource AppTextPrimary}" />
+          <TextBlock Text="Plug an old SSD from a dead PC into a USB enclosure and use Dead-PC Rescue to inspect recoverable profiles (100% read-only on the old drive). Use Teach AppCapsule a New App below to record where an unsupported app stores its settings and save it straight into Tracked Apps."
+                     FontSize="12"
+                     Foreground="{DynamicResource AppTextMuted}"
+                     TextWrapping="Wrap" />
+        </StackPanel>
+      </Border>
+
+      <!-- Card 1: Dead-PC Offline Drive Rescue -->
       <Border Classes="card">
         <StackPanel Spacing="14">
-          <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
-            <PathIcon Data="{StaticResource IconRescue}" Width="18" Height="18" Foreground="{DynamicResource AppWarningFg}" />
-            <StackPanel Spacing="1">
-              <TextBlock Text="Dead-SSD Offline Drive Rescue" FontSize="16" FontWeight="SemiBold" Foreground="{DynamicResource AppTextPrimary}" />
-              <TextBlock Text="Mount an old Windows volume via USB/SATA and inspect recoverable user profiles and NTUSER.DAT hives." FontSize="12" Foreground="{DynamicResource AppTextMuted}" />
+          <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10">
+            <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
+              <PathIcon Data="{StaticResource IconRescue}" Width="18" Height="18" Foreground="{DynamicResource AppWarningFg}" />
+              <StackPanel Spacing="1">
+                <TextBlock Text="Dead-PC Offline Drive Rescue" FontSize="16" FontWeight="SemiBold" Foreground="{DynamicResource AppTextPrimary}" />
+                <TextBlock Text="Inspect an unbootable Windows drive attached via USB/SATA and export a recovery report." FontSize="12" Foreground="{DynamicResource AppTextMuted}" TextWrapping="Wrap" />
+              </StackPanel>
             </StackPanel>
-          </StackPanel>
+            <Border Grid.Column="1" Classes="badge-safe" VerticalAlignment="Center" ToolTip.Tip="Offline inspection never writes to or alters your old drive.">
+              <StackPanel Orientation="Horizontal" Spacing="5">
+                <Ellipse Width="6" Height="6" Fill="{DynamicResource AppSuccessFg}" VerticalAlignment="Center" />
+                <TextBlock Text="Read-Only on Old Drive" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource AppSuccessFg}" />
+              </StackPanel>
+            </Border>
+          </Grid>
 
           <Grid ColumnDefinitions="*,140,Auto" ColumnSpacing="10">
             <TextBox Grid.Column="0"
                      Text="{Binding SourceRoot}"
-                     PlaceholderText="Offline drive or user root (e.g. D:\ or D:\Users\OldUser)" />
+                     PlaceholderText="Old drive or user folder (e.g. D:\ or D:\Users\OldUser)"
+                     ToolTip.Tip="Root folder of the attached offline Windows drive or a specific user profile folder." />
             <TextBox Grid.Column="1"
                      Text="{Binding OriginalSystemDrive}"
-                     PlaceholderText="Original drive (C:)" />
-            <Button Grid.Column="2" Classes="secondary" Content="Browse..." Command="{Binding BrowseSourceRootCommand}" />
+                     PlaceholderText="Old drive letter (C:)"
+                     ToolTip.Tip="The drive letter Windows used when that drive was bootable (usually C:)." />
+            <Button Grid.Column="2"
+                    Classes="secondary"
+                    Content="Browse..."
+                    Command="{Binding BrowseSourceRootCommand}"
+                    ToolTip.Tip="Pick the attached offline drive or user folder." />
           </Grid>
 
           <Grid ColumnDefinitions="240,*,Auto" ColumnSpacing="10">
@@ -44,16 +82,32 @@
                       ItemsSource="{Binding DiscoveredUsers}"
                       SelectedItem="{Binding SelectedRescueUser}"
                       PlaceholderText="Select discovered user..."
-                      HorizontalAlignment="Stretch" />
+                      HorizontalAlignment="Stretch"
+                      ToolTip.Tip="Choose which Windows user profile from the offline drive to include in your rescue report." />
             <TextBox Grid.Column="1"
                      Text="{Binding RescueOutputDirectory}"
-                     PlaceholderText="Rescue report output folder..." />
-            <Button Grid.Column="2" Classes="secondary" Content="Browse..." Command="{Binding BrowseRescueOutputDirectoryCommand}" />
+                     PlaceholderText="Folder to save the HTML rescue report..."
+                     ToolTip.Tip="Destination folder where the HTML and JSON recovery report will be saved." />
+            <Button Grid.Column="2"
+                    Classes="secondary"
+                    Content="Browse..."
+                    Command="{Binding BrowseRescueOutputDirectoryCommand}"
+                    ToolTip.Tip="Pick a folder for the rescue report output." />
           </Grid>
 
           <StackPanel Orientation="Horizontal" Spacing="10">
-            <Button Classes="primary" Content="Inspect Offline Drive" Command="{Binding InspectOfflineDriveCommand}" />
-            <Button Classes="secondary" Content="Export Rescue Report" Command="{Binding ExportRescueReportCommand}" />
+            <Button Classes="primary"
+                    Command="{Binding InspectOfflineDriveCommand}"
+                    ToolTip.Tip="Read-Only / Safe: Scans the attached offline drive for Windows user profiles and recoverable app configs without modifying the drive.">
+              <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                <Ellipse Width="7" Height="7" Fill="{DynamicResource AppAccentForeground}" VerticalAlignment="Center" />
+                <TextBlock Text="Inspect Offline Drive" VerticalAlignment="Center" />
+              </StackPanel>
+            </Button>
+            <Button Classes="secondary"
+                    Content="Export Rescue Report"
+                    Command="{Binding ExportRescueReportCommand}"
+                    ToolTip.Tip="Generates an HTML + JSON inventory of everything recoverable from the selected offline user profile." />
           </StackPanel>
 
           <!-- Discovered User Pills -->
@@ -83,38 +137,53 @@
         </StackPanel>
       </Border>
 
-      <!-- Card 2: Learn App YAML Synthesizer -->
+      <!-- Card 2: Teach AppCapsule a New App (Learn Recorder + One-Click Save) -->
       <Border Classes="card">
         <StackPanel Spacing="14">
-          <Grid ColumnDefinitions="*,Auto">
+          <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10">
             <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
               <PathIcon Data="{StaticResource IconSpark}" Width="18" Height="18" Foreground="{DynamicResource AppAccentBrush}" />
               <StackPanel Spacing="1">
-                <TextBlock Text="Learn App Adapter Synthesizer" FontSize="16" FontWeight="SemiBold" Foreground="{DynamicResource AppTextPrimary}" />
-                <TextBlock Text="{Binding LearnModeSummary}" FontSize="12" Foreground="{DynamicResource AppTextMuted}" />
+                <TextBlock Text="Teach AppCapsule a New App" FontSize="16" FontWeight="SemiBold" Foreground="{DynamicResource AppTextPrimary}" />
+                <TextBlock Text="{Binding LearnModeSummary}" FontSize="12" Foreground="{DynamicResource AppTextMuted}" TextWrapping="Wrap" />
               </StackPanel>
             </StackPanel>
-            <Button Grid.Column="1" Classes="secondary" Click="CopyYaml_Click">
-              <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
-                <PathIcon Data="{StaticResource IconCopy}" Width="14" Height="14" />
-                <TextBlock Text="Copy YAML" VerticalAlignment="Center" />
-              </StackPanel>
-            </Button>
+            <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+              <Button Classes="secondary"
+                      Click="CopyYaml_Click"
+                      ToolTip.Tip="Copies the generated YAML rule to your clipboard. Read-only.">
+                <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                  <PathIcon Data="{StaticResource IconCopy}" Width="14" Height="14" />
+                  <TextBlock Text="Copy YAML" VerticalAlignment="Center" />
+                </StackPanel>
+              </Button>
+              <Button Classes="primary"
+                      Content="Save to My Adapters"
+                      Command="{Binding SaveCustomAdapterCommand}"
+                      ToolTip.Tip="Validates this YAML rule and saves it into your custom-adapters folder so the app immediately appears in Tracked Apps." />
+            </StackPanel>
           </Grid>
 
           <Grid ColumnDefinitions="240,*,Auto" ColumnSpacing="10">
             <TextBox Grid.Column="0"
                      Text="{Binding LearnAppName}"
-                     PlaceholderText="App name (e.g. Obsidian)" />
+                     PlaceholderText="App name (e.g. Obsidian)"
+                     ToolTip.Tip="Name of the app you want AppCapsule to learn how to back up." />
             <TextBox Grid.Column="1"
                      Text="{Binding LearnExecutablePath}"
-                     PlaceholderText="Optional executable path..." />
-            <Button Grid.Column="2" Classes="primary" Content="Synthesize / Record Draft" Command="{Binding RunLearnRecorderCommand}" />
+                     PlaceholderText="Optional app .exe path..."
+                     ToolTip.Tip="Optional path to the app's executable if you want AppCapsule to launch and watch it automatically." />
+            <Button Grid.Column="2"
+                    Classes="primary"
+                    Content="Record &amp; Generate Rule"
+                    Command="{Binding RunLearnRecorderCommand}"
+                    ToolTip.Tip="Watches where this app saves its config files and drafts a clean, validated YAML backup rule." />
           </Grid>
 
           <ToggleSwitch IsChecked="{Binding UseElevatedEtw}"
-                        OnContent="Elevated Kernel ETW Deep Trace"
-                        OffContent="Standard FileSystemWatcher + HKCU Diff" />
+                        OnContent="Deep System Recorder (Admin / Kernel ETW)"
+                        OffContent="Standard Recorder (No Admin Needed)"
+                        ToolTip.Tip="Standard Recorder watches user AppData and HKCU without Admin. Switch on Deep System Recorder only if the app writes to system-wide folders or HKLM." />
 
           <Border Background="{DynamicResource AppSubtleBg}"
                   BorderBrush="{DynamicResource AppBorderBrush}"

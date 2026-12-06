@@ -8,9 +8,9 @@ using CommunityToolkit.Mvvm.Input;
 namespace AppCapsule.Desktop.ViewModels;
 
 /// <summary>
-/// Interactive Dashboard view model displaying KPI cards, CAS deduplication progress,
-/// live drift pill, recent snapshots with one-click Diff/Restore/Sandbox jump actions,
-/// adapter catalog breakdown, and Quick Launch cards (Spec Â§8.9).
+/// Interactive Dashboard view model displaying KPI cards, space-saved progress,
+/// live drift pill, dismissible 3-step Quick Start card, optional backup label input,
+/// recent save points with one-click Diff/Restore/Sandbox jumps, and Quick Launch cards (Spec §8.9).
 /// </summary>
 public sealed partial class DashboardViewModel : ViewModelBase
 {
@@ -25,7 +25,16 @@ public sealed partial class DashboardViewModel : ViewModelBase
     private string _activeProfile = "Default Workstation";
 
     [ObservableProperty]
-    private string _lastSnapshotDisplay = "No snapshots yet";
+    private string _captureLabel = string.Empty;
+
+    [ObservableProperty]
+    private bool _showQuickStart = true;
+
+    [ObservableProperty]
+    private string _lastSnapshotDisplay = "No backups yet";
+
+    [ObservableProperty]
+    private string _lastSnapshotTitle = "No backups yet";
 
     [ObservableProperty]
     private string _lastSnapshotId = "-";
@@ -43,7 +52,7 @@ public sealed partial class DashboardViewModel : ViewModelBase
     private int _driftChangeCount;
 
     [ObservableProperty]
-    private string _driftBadgeText = "No drift detected";
+    private string _driftBadgeText = "No changes detected";
 
     [ObservableProperty]
     private bool _hasDrift;
@@ -64,6 +73,7 @@ public sealed partial class DashboardViewModel : ViewModelBase
     private int _rescueAdaptersCount;
 
     public string DriftPillText => HasDrift ? $"{DriftChangeCount} Changes" : "In Sync";
+    public string QuickStartToggleLabel => ShowQuickStart ? "Hide Quick Start" : "? Show Quick Start";
 
     public DashboardViewModel(
         IDesktopVaultService vaultService,
@@ -80,6 +90,10 @@ public sealed partial class DashboardViewModel : ViewModelBase
 
     partial void OnHasDriftChanged(bool value) => OnPropertyChanged(nameof(DriftPillText));
     partial void OnDriftChangeCountChanged(int value) => OnPropertyChanged(nameof(DriftPillText));
+    partial void OnShowQuickStartChanged(bool value) => OnPropertyChanged(nameof(QuickStartToggleLabel));
+
+    [RelayCommand]
+    public void ToggleQuickStart() => ShowQuickStart = !ShowQuickStart;
 
     [RelayCommand]
     public Task RefreshAsync(CancellationToken ct = default) => RunSafeAsync(async token =>
@@ -89,7 +103,7 @@ public sealed partial class DashboardViewModel : ViewModelBase
         LastSnapshotId = data.LastSnapshotId ?? "-";
         LastSnapshotDisplay = data.LastSnapshotUtc is { } utc
             ? utc.ToUniversalTime().ToString("yyyy-MM-dd HH:mm 'UTC'", CultureInfo.InvariantCulture)
-            : "No snapshots yet";
+            : "No backups yet";
         TotalSnapshots = data.TotalSnapshots;
         DeduplicationRatioPercent = data.DeduplicationRatioPercent;
         DeduplicationRatioDisplay = string.Create(CultureInfo.InvariantCulture, $"{data.DeduplicationRatioPercent:F1}%");
@@ -105,6 +119,8 @@ public sealed partial class DashboardViewModel : ViewModelBase
         }
 
         HasNoRecentSnapshots = RecentSnapshots.Count == 0;
+        LastSnapshotTitle = RecentSnapshots.FirstOrDefault()?.DisplayTitle
+            ?? (string.IsNullOrWhiteSpace(data.LastSnapshotId) ? "No backups yet" : data.LastSnapshotId);
 
         var adapters = await _vaultService.LoadAdaptersAsync(ActiveProfile, token);
         TotalAdaptersCount = adapters.Count;
@@ -112,13 +128,14 @@ public sealed partial class DashboardViewModel : ViewModelBase
         RescueAdaptersCount = adapters.Count(static a => a.Category == AdapterCategory.Rescue);
         AppAdaptersCount = TotalAdaptersCount - SystemAdaptersCount - RescueAdaptersCount;
 
-        StatusMessage = $"Vault loaded ({TotalSnapshots} snapshot(s), {TotalAdaptersCount} adapter(s)).";
+        StatusMessage = $"Vault loaded ({TotalSnapshots} save point(s), {TotalAdaptersCount} tracked app(s)).";
     }, ct);
 
     [RelayCommand]
     public Task QuickCaptureAsync(CancellationToken ct = default) => RunSafeAsync(async token =>
     {
-        var result = await _vaultService.TriggerQuickCaptureAsync(ActiveProfile, token);
+        var label = string.IsNullOrWhiteSpace(CaptureLabel) ? null : CaptureLabel.Trim();
+        var result = await _vaultService.TriggerQuickCaptureAsync(ActiveProfile, label, token);
         StatusMessage = result.Message;
         if (!result.Succeeded)
         {
@@ -126,18 +143,17 @@ public sealed partial class DashboardViewModel : ViewModelBase
             return;
         }
 
+        CaptureLabel = string.Empty;
+
         var data = await _vaultService.LoadDashboardAsync(ActiveProfile, token);
         ActiveProfile = data.ActiveProfile;
         LastSnapshotId = data.LastSnapshotId ?? "-";
         LastSnapshotDisplay = data.LastSnapshotUtc is { } utc
             ? utc.ToUniversalTime().ToString("yyyy-MM-dd HH:mm 'UTC'", CultureInfo.InvariantCulture)
-            : "No snapshots yet";
+            : "No backups yet";
         TotalSnapshots = data.TotalSnapshots;
         DeduplicationRatioPercent = data.DeduplicationRatioPercent;
         DeduplicationRatioDisplay = string.Create(CultureInfo.InvariantCulture, $"{data.DeduplicationRatioPercent:F1}%");
-        DriftChangeCount = data.DriftChangeCount;
-        DriftBadgeText = data.DriftBadgeText;
-        HasDrift = data.DriftChangeCount > 0;
 
         var snapshots = await _vaultService.LoadSnapshotsAsync(token);
         RecentSnapshots.Clear();
@@ -147,6 +163,8 @@ public sealed partial class DashboardViewModel : ViewModelBase
         }
 
         HasNoRecentSnapshots = RecentSnapshots.Count == 0;
+        LastSnapshotTitle = RecentSnapshots.FirstOrDefault()?.DisplayTitle
+            ?? (string.IsNullOrWhiteSpace(data.LastSnapshotId) ? "No backups yet" : data.LastSnapshotId);
     }, ct);
 
     [RelayCommand]
@@ -195,6 +213,12 @@ public sealed partial class DashboardViewModel : ViewModelBase
 
     [RelayCommand]
     public void OpenWorkstation() => _navigateAction?.Invoke(DesktopNavSection.Workstation);
+
+    [RelayCommand]
+    public void OpenSnapshots() => _navigateAction?.Invoke(DesktopNavSection.Snapshots);
+
+    [RelayCommand]
+    public void OpenRestoreWizard() => _navigateAction?.Invoke(DesktopNavSection.RestoreWizard);
 
     [RelayCommand]
     public void OpenRescueLearn() => _navigateAction?.Invoke(DesktopNavSection.RescueLearn);

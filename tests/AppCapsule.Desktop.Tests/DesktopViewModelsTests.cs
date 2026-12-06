@@ -188,9 +188,9 @@ public sealed class DesktopViewModelsTests
         Assert.Equal(1, vault.RescueExportCount);
 
         // Toggle Learn App mode Standard -> Elevated ETW
-        Assert.Contains("Standard Mode", vm.LearnModeSummary);
+        Assert.Contains("Standard Recorder", vm.LearnModeSummary);
         vm.UseElevatedEtw = true;
-        Assert.Contains("Elevated Deep Trace Mode", vm.LearnModeSummary);
+        Assert.Contains("Deep System Recorder", vm.LearnModeSummary);
 
         vm.LearnAppName = "Acme Synth";
         vm.LearnExecutablePath = @"C:\Program Files\Acme\AcmeSynth.exe";

@@ -1,3 +1,4 @@
+using System.Text;
 using AppCapsule.Core.Adapters;
 using AppCapsule.Core.Engine;
 using AppCapsule.Core.Sources;
@@ -63,6 +64,27 @@ public interface IDesktopVaultService
         string originalSystemDrive,
         string outputDirectory,
         CancellationToken ct = default);
+
+    /// <summary>
+    /// Captures a new workstation save point with an optional human-readable label.
+    /// Non-breaking default interface method delegating to <see cref="TriggerQuickCaptureAsync(string?, CancellationToken)"/>.
+    /// </summary>
+    Task<DesktopOperationStatus> TriggerQuickCaptureAsync(
+        string? profileName,
+        string? label,
+        CancellationToken ct = default) => TriggerQuickCaptureAsync(profileName, ct);
+
+    /// <summary>
+    /// Validates and saves a Learn App YAML adapter into the user's custom adapters directory.
+    /// Non-breaking default interface method for custom test doubles.
+    /// </summary>
+    Task<DesktopOperationStatus> SaveCustomAdapterAsync(
+        string appName,
+        string yamlContent,
+        CancellationToken ct = default) =>
+        Task.FromResult(new DesktopOperationStatus(
+            Succeeded: false,
+            Message: "Saving custom adapters is not supported by this vault service."));
 }
 
 /// <summary>
@@ -391,6 +413,103 @@ public sealed class DefaultDesktopVaultService : IDesktopVaultService
         return Task.FromResult(new DesktopOperationStatus(
             Succeeded: false,
             Message: "Live capture requires LiveWindowsSource on Windows."));
+    }
+
+    public async Task<DesktopOperationStatus> TriggerQuickCaptureAsync(
+        string? profileName,
+        string? label,
+        CancellationToken ct = default)
+    {
+        var result = await TriggerQuickCaptureAsync(profileName, ct).ConfigureAwait(false);
+        var trimmedLabel = label?.Trim();
+        if (!result.Succeeded || string.IsNullOrEmpty(trimmedLabel))
+        {
+            return result;
+        }
+
+        await _repository.InitializeAsync(ct).ConfigureAwait(false);
+        var snapshots = await _repository.ListSnapshotsAsync(ct: ct).ConfigureAwait(false);
+        var latest = snapshots.FirstOrDefault();
+        if (latest is not null)
+        {
+            await using var conn = new SqliteConnection($"Data Source={_vaultPaths.CatalogDbPath}");
+            await conn.OpenAsync(ct).ConfigureAwait(false);
+            await using var cmd = conn.CreateCommand();
+            cmd.CommandText = "UPDATE snapshots SET label = @label WHERE snapshot_id = @id;";
+            cmd.Parameters.AddWithValue("@label", trimmedLabel);
+            cmd.Parameters.AddWithValue("@id", latest.SnapshotId);
+            await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+            return new DesktopOperationStatus(true, $"{result.Message} Named '{trimmedLabel}'.");
+        }
+
+        return result;
+    }
+
+    public async Task<DesktopOperationStatus> SaveCustomAdapterAsync(
+        string appName,
+        string yamlContent,
+        CancellationToken ct = default)
+    {
+        if (string.IsNullOrWhiteSpace(yamlContent))
+        {
+            return new DesktopOperationStatus(false, "Generate or enter YAML adapter content before saving.");
+        }
+
+        var fallbackSlug = SanitizeAdapterSlug(appName);
+        AdapterManifest manifest;
+        try
+        {
+            manifest = _adapterLoader.LoadFromYaml(yamlContent, $"{fallbackSlug}.yaml");
+        }
+        catch (Exception ex)
+        {
+            return new DesktopOperationStatus(false, $"Could not parse adapter YAML: {ex.Message}");
+        }
+
+        var validation = AdapterValidator.Validate(manifest);
+        if (!validation.IsValid)
+        {
+            return new DesktopOperationStatus(
+                false,
+                $"Adapter YAML validation failed: {string.Join("; ", validation.Errors)}");
+        }
+
+        var slug = SanitizeAdapterSlug(string.IsNullOrWhiteSpace(manifest.Id) ? fallbackSlug : manifest.Id);
+        Directory.CreateDirectory(_vaultPaths.CustomAdaptersDir);
+        var targetPath = Path.Combine(_vaultPaths.CustomAdaptersDir, $"{slug}.yaml");
+        await File.WriteAllTextAsync(targetPath, yamlContent, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false), ct)
+            .ConfigureAwait(false);
+
+        return new DesktopOperationStatus(
+            true,
+            $"Saved custom adapter '{manifest.Name}' ({slug}.yaml) to '{targetPath}'.");
+    }
+
+    private static string SanitizeAdapterSlug(string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw))
+        {
+            return "custom-app";
+        }
+
+        var sb = new StringBuilder(raw.Length);
+        var prevDash = false;
+        foreach (var ch in raw.Trim().ToLowerInvariant())
+        {
+            if ((ch >= 'a' && ch <= 'z') || (ch >= '0' && ch <= '9'))
+            {
+                sb.Append(ch);
+                prevDash = false;
+            }
+            else if (!prevDash && sb.Length > 0)
+            {
+                sb.Append('-');
+                prevDash = true;
+            }
+        }
+
+        var slug = sb.ToString().Trim('-');
+        return string.IsNullOrEmpty(slug) ? "custom-app" : slug;
     }
 
     public Task<DesktopOperationStatus> TriggerQuickScanAsync(CancellationToken ct = default)

@@ -18,7 +18,17 @@ public sealed record SnapshotTimelineItem(SnapshotRecord Record)
     public string CreatedUtcDisplay => Record.CreatedUtc.ToUniversalTime().ToString("yyyy-MM-dd HH:mm 'UTC'", CultureInfo.InvariantCulture);
     public string LabelDisplay => string.IsNullOrWhiteSpace(Record.Label) ? "(unlabeled)" : Record.Label;
     public string SizeSummary => FormatBytes(Record.TotalRawBytes) + " raw / " + FormatBytes(Record.TotalStoredBytes) + " stored";
-    public string PickerDisplay => $"{SnapshotId} â€¢ {Kind} â€¢ {CreatedUtcDisplay}";
+    public string DisplayTitle => !string.IsNullOrWhiteSpace(Record.Label)
+        ? Record.Label.Trim()
+        : Record.Kind switch
+        {
+            SnapshotKind.Scheduled => "Scheduled Save Point",
+            SnapshotKind.PreRestoreUndo => "Auto-Undo Safety Backup",
+            SnapshotKind.Rescue => "Dead-PC Rescue Backup",
+            _ => "Workstation Backup"
+        };
+
+    public string PickerDisplay => $"{DisplayTitle} \u2022 {CreatedUtcDisplay} ({SnapshotId})";
 
     private static string FormatBytes(long bytes) => bytes switch
     {
@@ -31,7 +41,7 @@ public sealed record SnapshotTimelineItem(SnapshotRecord Record)
 /// <summary>
 /// Interactive Snapshots &amp; Semantic Diff view model providing timeline cards, pin toggles,
 /// GC preview, Export Studio (segmented Capsule/Git-Dir), diff path search filter, summary counts,
-/// and one-click Open in Restore jump (Spec Â§8.9).
+/// and one-click Open in Restore jump (Spec §8.9).
 /// </summary>
 public sealed partial class SnapshotsViewModel : ViewModelBase
 {
