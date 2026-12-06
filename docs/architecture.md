@@ -5,19 +5,19 @@ For complete schemas, wire formats, and milestone breakdowns, see [2026-11-30-ap
 ## 1. Layered Solution Structure (`AppCapsule.slnx`)
 
 ```text
-AppCapsule.Desktop (`net10.0`, Avalonia 12.2.1 Fluent + CommunityToolkit.Mvvm, x:CompileBindings="True")
-        │   Services: IDesktopPlatformBridge (M4-01B Windows seam) + IDesktopVaultService
+AppCapsule.Desktop (`net10.0` cross-platform / `net10.0-windows10.0.19041.0` on Windows, Avalonia 12.2.1 + CommunityToolkit.Mvvm)
+        │   Services: IDesktopPlatformBridge (`WindowsDesktopPlatformBridge` + `TrayIcon`), IDesktopVaultService
         │   Views: Dashboard, Workstation, Snapshots & Diff, Restore & Sandbox, Rescue & Learn
         │
 AppCapsule.Cli (`net10.0-windows10.0.19041.0`, `capsule.exe`, System.CommandLine 2.0 + Spectre.Console)
-        │   12 subcommands + hidden `--elevated-worker` IPC entrypoint (`PublishSingleFile=true`)
+        │   13 subcommands + hidden `--elevated-worker` IPC entrypoint (`PublishSingleFile=true`)
         │
         ├──▶ AppCapsule.Windows (`net10.0-windows10.0.19041.0`)
         │      LiveWindowsSource, Win32 Registry, MSIX + Registry.dat, CsWin32 Restart Manager,
         │      SQLite Online WAL Backup, WindowsDpapiBlobProtector, ManagedRegfHiveReader (`Registry`),
         │      BackupPrivilegeOfflineFileSystem (`SeBackupPrivilege`), 8 Custom Hooks,
         │      FSW + Kernel ETW (`TraceEvent`) Learn Recorders, Authenticated Named-Pipe IPC,
-        │      WindowsSandboxRunner (`.wsb`)
+        │      WindowsSandboxAvailability / ProcessRunner / VerificationService, WindowsTaskSchedulerService
         │
         └──▶ AppCapsule.Core (`net10.0`, `IsAotCompatible=true`, pure managed, zero P/Invoke)
                Adapters (`[YamlStaticContext]`), CAS Vault + GC, `APPCAP01` Streaming Crypto,
@@ -29,12 +29,12 @@ AppCapsule.Cli (`net10.0-windows10.0.19041.0`, `capsule.exe`, System.CommandLine
 
 **Test Projects (`xunit.v3` + `Microsoft.Testing.Platform`):**
 - `tests/AppCapsule.Core.Tests` (`net10.0`) — Cross-platform engine, archive crypto, GC, offline rescue, learn core, and sandbox core tests.
-- `tests/AppCapsule.Desktop.Tests` (`net10.0`) — Cross-platform MVVM navigation and 5-ViewModel tests.
+- `tests/AppCapsule.Desktop.Tests` (`net10.0` cross-platform / `net10.0-windows10.0.19041.0` on Windows) — Cross-platform MVVM navigation/ViewModel tests + Windows `WindowsDesktopPlatformBridge` integration tests.
 - `tests/AppCapsule.Windows.Tests` (`net10.0-windows10.0.19041.0`) — Win32 Registry, DPAPI, REGF offline hive, Restart Manager, Learn FSW/ETW, named-pipe IPC, Windows Sandbox runner, and CLI end-to-end integration tests.
 
 **Key Boundary Rules:**
 - `AppCapsule.Core` enforces `<IsAotCompatible>true</IsAotCompatible>` and `<TreatWarningsAsErrors>true</TreatWarningsAsErrors>` with zero unannotated runtime reflection (`YamlDotNet` `[YamlStaticContext]` + `System.Text.Json` `JsonSerializerContext`) and zero Win32 P/Invoke. Platform capabilities flow inward via interfaces (`ICaptureSource`, `IRestoreTarget`, `ICustomAdapterHook`, `IVaultBlobProtector`, `IOfflineFileSystem`, `IOfflineRegistryHiveReader`, `ISandboxProcessRunner`).
-- `AppCapsule.Desktop` stays cross-platform (`net10.0`) and delegates OS-specific capabilities through `IDesktopPlatformBridge` so Windows tray drift monitoring, Sandbox launch, Restart Manager, UAC `--elevated-worker`, and ETW plug in cleanly in `M4-01B` without changing views or ViewModels.
+- `AppCapsule.Desktop` builds as `net10.0` on Linux/macOS and `net10.0-windows10.0.19041.0` (`APPCAPSULE_WINDOWS`) on Windows, wiring `WindowsDesktopPlatformBridge` (`IDesktopPlatformBridge` + `IDesktopVaultOperationsBridge`) and `TrayIcon` drift monitoring cleanly without duplicating views or ViewModels.
 - `AppCapsule.Cli` ships as a self-contained CoreCLR `PublishSingleFile=true` executable (`capsule.exe`) for zero-install USB rescue portability while retaining full `TraceEvent` ETW compatibility.
 
 ## 2. Content-Addressable Vault, Archive Crypto & Dual Export
@@ -65,5 +65,4 @@ Default vault root: `%LOCALAPPDATA%\AppCapsule\vault\` (overridable via `--vault
 
 - **Wedge B Offline Dead-SSD Rescue (`OfflineDriveSource` + `RescueReportGenerator`):** Reads `NTUSER.DAT`, `UsrClass.dat`, `SOFTWARE`, `SYSTEM`, and MSIX `User.dat` hives + sidecar `.LOG1`/`.LOG2` logs strictly read-only via `ManagedRegfHiveReader` (Eric Zimmerman's `Registry` + `ProcessTransactionLogs`), escalates read-only via `BackupPrivilegeOfflineFileSystem` (`SeBackupPrivilege` + `FILE_FLAG_BACKUP_SEMANTICS`) only when foreign-SID NTFS ACLs deny access, and emits `rescue-report.html` + `rescue-report.json`.
 - **Dual-Mode "Learn App" & Elevated Worker IPC (`AppCapsule.Core.Learn`, `AppCapsule.Windows.Learn`, `AppCapsule.Windows.Ipc`):** Supports non-elevated `StandardLearnRecorder` (`FileSystemWatcher` + `HKCU\Software` diff) and elevated `KernelEtwLearnRecorder` (`TraceEvent` PID-tree filtering), with `ElevatedWorkerServer`/`ElevatedWorkerClient` enforcing a strict pipe DACL (launching user SID + Administrators + SYSTEM) and one-time 256-bit handshake token; `LearnAdapterSynthesizer` filters noise, ranks candidates, auto-excludes secrets, and emits validated YAML.
-- **Windows Sandbox Verification (`AppCapsule.Core.Sandbox`, `AppCapsule.Windows.Sandbox`):** `SandboxWsbGenerator` builds `.wsb` XML (`ro-input` read-only, `rw-output` read-write, offline networking disabled by default or enabled for `--install-winget`), `SandboxVerifyScriptRenderer` renders hardened PowerShell 5.1 `verify.ps1`, `SandboxSecretPolicy` blocks private keys without `--allow-sandbox-secrets`, and `WindowsSandboxRunner` executes `WindowsSandbox.exe` and parses `sandbox-report.json` via `SandboxReportSerializer`.
-- **Remaining Milestone 4 Work (`M4-01B`):** Wiring live Windows `IDesktopPlatformBridge` implementations into `AppCapsule.Desktop`, passive tray drift monitoring, `capsule schedule` Task Scheduler integration, and release packaging.
+- **Windows Sandbox & Scheduled Automation (`AppCapsule.Core.Sandbox`, `AppCapsule.Windows.Sandbox`, `AppCapsule.Windows.Scheduling`):** `SandboxWsbGenerator` builds `.wsb` XML (`ro-input` read-only, `rw-output` read-write, offline networking disabled by default or enabled for `--install-winget`), `SandboxVerifyScriptRenderer` renders hardened PowerShell 5.1 `verify.ps1`, `SandboxSecretPolicy` blocks private keys without `--allow-sandbox-secrets`, and `WindowsSandboxVerificationService` + `WindowsSandboxProcessRunner` execute `WindowsSandbox.exe` and parse `sandbox-report.json` via `SandboxReportSerializer`. `WindowsTaskSchedulerService` (`capsule schedule`) manages standard-user `\AppCapsule\DriftCheck` and `\AppCapsule\AutoSnapshot` recurring tasks (`1–168` hours).

@@ -14,7 +14,7 @@
 - **Wedge B Offline Dead-Drive Rescue:** `OfflineDriveSource` with Eric Zimmerman's managed `Registry` REGF + `.LOG1`/`.LOG2` replay, opt-in `SeBackupPrivilege` (`FILE_FLAG_BACKUP_SEMANTICS`) read-only bypass for foreign-SID NTFS ACLs, `rescue_only` Wi-Fi/bookmark adapters, and standalone `rescue-report.html` + `rescue-report.json`.
 - **Dual-Mode "Learn App" Recorder & Authenticated IPC:** Non-elevated `FileSystemWatcher` + `HKCU\Software` diff and elevated Kernel ETW (`TraceEvent` PID-tree filtering) piped through a DACL + one-time 256-bit token authenticated `--elevated-worker` named pipe, synthesizing schema-validated draft YAML adapters.
 - **Automated Windows Sandbox Verification (`.wsb`):** `capsule verify-sandbox` stages an isolated disposable Windows Sandbox VM (`ro-input` read-only / `rw-output` read-write), runs offline (`180 s`) or `--install-winget` (`600 s`) restore + semantic assertions + `capsule undo --yes`, and parses `sandbox-report.json`.
-- **Avalonia 12 Fluent Desktop Shell (`AppCapsule.Desktop`):** 5-view compiled-binding MVVM UI (`Dashboard`, `Workstation & Adapters`, `Snapshots & Semantic Diff`, `Restore & Sandbox Wizard`, `Rescue & Learn Tools`) with clean DI seams (`IDesktopPlatformBridge`, `IDesktopVaultService`); live Windows tray drift monitor and `capsule schedule` Task Scheduler integration are being finalized in `M4-01B`.
+- **Avalonia 12 Fluent Desktop Shell & Tray Drift Monitor (`AppCapsule.Desktop`):** 5-view compiled-binding MVVM UI (`Dashboard`, `Workstation & Adapters`, `Snapshots & Semantic Diff`, `Restore & Sandbox Wizard`, `Rescue & Learn Tools`) backed by `IDesktopVaultService` and `WindowsDesktopPlatformBridge` (`TrayIcon` periodic drift monitor, Restart Manager lock close, Windows Sandbox `.wsb` launch, live capture/restore/undo, UAC `--elevated-worker` ETW IPC, and Avalonia folder picker), plus `capsule schedule` Windows Task Scheduler automation.
 
 ## CLI Reference (`capsule.exe`)
 
@@ -34,7 +34,7 @@ Global options: `--vault <path>` (overrides `APPCAPSULE_VAULT` / `%LOCALAPPDATA%
 | `capsule rescue` | `src/AppCapsule.Cli/Commands/RescueCommand.cs` | Wedge B offline dead-SSD extraction (`--original-system-drive`, `--user`, `--include-private-keys`, `--out`, `--report`). |
 | `capsule learn` | `src/AppCapsule.Cli/Commands/LearnCommand.cs` | Record unsupported app config writes (FSW + Registry diff or Kernel ETW `--etw`) and emit a draft YAML adapter. |
 | `capsule verify-sandbox` | `src/AppCapsule.Cli/Commands/VerifySandboxCommand.cs` | Launch a disposable Windows Sandbox (`.wsb`) VM to verify restore + semantic hygiene + `undo` end-to-end. |
-| `capsule schedule` *(M4-01B, in progress)* | *(upcoming in `M4-01B`)* | Configure Windows Task Scheduler for passive drift checks and scheduled snapshots. |
+| `capsule schedule` | `src/AppCapsule.Cli/Commands/ScheduleCommand.cs` | Configure Windows Task Scheduler (`drift-check`, `auto-snapshot`) with `1–168` hour intervals (`--every`, `--profile`, `--disable`). |
 
 *(Internal hidden mode: `capsule --elevated-worker --pipe <name> --target-user-sid <sid> --token-file <path>` in `src/AppCapsule.Cli/Commands/ElevatedWorkerCommand.cs`.)*
 
@@ -51,8 +51,8 @@ All built-in manifests live under `adapters/` and validate against [adapters/sch
 - `src/AppCapsule.Core/` — Platform-agnostic engine (`net10.0`, `IsAotCompatible=true`, zero P/Invoke, zero runtime reflection)
 - `src/AppCapsule.Windows/` — Win32 Registry, MSIX, CsWin32 Restart Manager, DPAPI, managed REGF + `SeBackupPrivilege`, ETW, named-pipe IPC, Windows Sandbox runner (`net10.0-windows10.0.19041.0`)
 - `src/AppCapsule.Cli/` — `capsule.exe` CLI (`System.CommandLine 2.0` + `Spectre.Console`, `PublishSingleFile=true`)
-- `src/AppCapsule.Desktop/` — Cross-platform Avalonia `12.2.1` Fluent Desktop UI (`net10.0`, `CommunityToolkit.Mvvm`, `x:CompileBindings="True"`)
-- `tests/AppCapsule.Core.Tests/`, `tests/AppCapsule.Desktop.Tests/`, `tests/AppCapsule.Windows.Tests/` — `xunit.v3` + `Microsoft.Testing.Platform` test suites
+- `src/AppCapsule.Desktop/` — Avalonia `12.2.1` Fluent Desktop UI (`CommunityToolkit.Mvvm`, `x:CompileBindings="True"`), cross-platform `net10.0` shell on Linux/macOS and `net10.0-windows10.0.19041.0` (`WindowsDesktopPlatformBridge` + `TrayIcon`) on Windows
+- `tests/AppCapsule.Core.Tests/`, `tests/AppCapsule.Desktop.Tests/`, `tests/AppCapsule.Windows.Tests/` — `xunit.v3` + `Microsoft.Testing.Platform` test suites (`224` passing tests on Windows x64)
 
 ## Build, Test & Verification
 
@@ -71,8 +71,9 @@ dotnet test tests/AppCapsule.Desktop.Tests/AppCapsule.Desktop.Tests.csproj
 # NativeAOT & trimming analyzer verification on AppCapsule.Core (must pass with 0 warnings)
 dotnet build src/AppCapsule.Core/AppCapsule.Core.csproj -c Release -p:EnableAotAnalyzer=true --no-incremental
 
-# Publish portable single-file CLI (Windows host)
+# Publish portable single-file CLI & self-contained Desktop app (Windows host)
 dotnet publish src/AppCapsule.Cli/AppCapsule.Cli.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -o artifacts/publish-cli
+dotnet publish src/AppCapsule.Desktop/AppCapsule.Desktop.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -o artifacts/publish-desktop
 ```
 
 ## Security & Privacy Guarantees
