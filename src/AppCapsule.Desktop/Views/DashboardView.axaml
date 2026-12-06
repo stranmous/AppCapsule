@@ -1,51 +1,322 @@
 <UserControl xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:vm="using:AppCapsule.Desktop.ViewModels"
+             x:Name="Root"
              x:Class="AppCapsule.Desktop.Views.DashboardView"
              x:DataType="vm:DashboardViewModel"
              x:CompileBindings="True">
-  <StackPanel Spacing="16">
-    <TextBlock Text="Dashboard" FontSize="24" FontWeight="SemiBold" Foreground="{DynamicResource AppTextPrimary}" />
-    <ProgressBar IsIndeterminate="True" IsVisible="{Binding IsBusy}" Height="4" />
 
-    <Border IsVisible="{Binding HasError}" Background="{DynamicResource AppDangerBg}" CornerRadius="6" Padding="10">
-      <TextBlock Text="{Binding ErrorMessage}" Foreground="{DynamicResource AppDangerFg}" FontSize="12" TextWrapping="Wrap" />
-    </Border>
+  <ScrollViewer>
+    <StackPanel Spacing="22">
+      <!-- Hero Header -->
+      <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+        <StackPanel Grid.Column="0" Spacing="4">
+          <TextBlock Text="Workstation Dashboard"
+                     FontSize="26"
+                     FontWeight="Bold"
+                     TextWrapping="Wrap"
+                     Foreground="{DynamicResource AppTextPrimary}" />
+          <TextBlock Text="Live vault health, CAS deduplication telemetry, recent snapshots, and one-click recovery."
+                     FontSize="13"
+                     TextWrapping="Wrap"
+                     Foreground="{DynamicResource AppTextMuted}" />
+        </StackPanel>
 
-    <WrapPanel Orientation="Horizontal">
-      <Border Background="{DynamicResource AppCardBg}" BorderBrush="{DynamicResource AppBorderBrush}" BorderThickness="1" CornerRadius="8" Padding="16" Margin="0,0,12,12" MinWidth="210">
-        <StackPanel Spacing="4">
-          <TextBlock Text="Active Profile" Foreground="{DynamicResource AppTextMuted}" FontSize="12" />
-          <TextBlock Text="{Binding ActiveProfile}" FontSize="18" FontWeight="Bold" Foreground="{DynamicResource AppTextPrimary}" />
+        <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
+          <Button Classes="secondary"
+                  Content="Refresh Vault"
+                  Command="{Binding RefreshCommand}" />
+          <Button Classes="secondary"
+                  Content="Quick Scan"
+                  Command="{Binding QuickScanCommand}" />
+          <Button Classes="primary"
+                  Command="{Binding QuickCaptureCommand}">
+            <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+              <PathIcon Data="{StaticResource IconSpark}" Width="14" Height="14" />
+              <TextBlock Text="Quick Capture" VerticalAlignment="Center" />
+            </StackPanel>
+          </Button>
         </StackPanel>
-      </Border>
-      <Border Background="{DynamicResource AppCardBg}" BorderBrush="{DynamicResource AppBorderBrush}" BorderThickness="1" CornerRadius="8" Padding="16" Margin="0,0,12,12" MinWidth="210">
-        <StackPanel Spacing="4">
-          <TextBlock Text="Last Snapshot" Foreground="{DynamicResource AppTextMuted}" FontSize="12" />
-          <TextBlock Text="{Binding LastSnapshotDisplay}" FontSize="16" FontWeight="SemiBold" Foreground="{DynamicResource AppTextPrimary}" />
-          <TextBlock Text="{Binding LastSnapshotId}" Foreground="{DynamicResource AppTextMuted}" FontSize="11" />
-        </StackPanel>
-      </Border>
-      <Border Background="{DynamicResource AppCardBg}" BorderBrush="{DynamicResource AppBorderBrush}" BorderThickness="1" CornerRadius="8" Padding="16" Margin="0,0,12,12" MinWidth="210">
-        <StackPanel Spacing="4">
-          <TextBlock Text="CAS Deduplication" Foreground="{DynamicResource AppTextMuted}" FontSize="12" />
-          <TextBlock Text="{Binding DeduplicationRatioDisplay}" FontSize="22" FontWeight="Bold" Foreground="{DynamicResource AppAccentBrush}" />
-        </StackPanel>
-      </Border>
-      <Border Background="{DynamicResource AppCardBg}" BorderBrush="{DynamicResource AppBorderBrush}" BorderThickness="1" CornerRadius="8" Padding="16" Margin="0,0,12,12" MinWidth="210">
-        <StackPanel Spacing="4">
-          <TextBlock Text="Live Drift Status" Foreground="{DynamicResource AppTextMuted}" FontSize="12" />
-          <TextBlock Text="{Binding DriftBadgeText}" FontSize="15" FontWeight="SemiBold" Foreground="{DynamicResource AppWarningFg}" />
-        </StackPanel>
-      </Border>
-    </WrapPanel>
+      </Grid>
 
-    <StackPanel Orientation="Horizontal" Spacing="10">
-      <Button Content="Refresh Vault" Command="{Binding RefreshCommand}" Padding="14,8" />
-      <Button Content="Quick Scan" Command="{Binding QuickScanCommand}" Padding="14,8" />
-      <Button Content="Quick Capture" Command="{Binding QuickCaptureCommand}" Padding="14,8" />
+      <!-- 4 Elevated KPI Cards -->
+      <Grid ColumnDefinitions="*,*,*,*" ColumnSpacing="14">
+        <!-- Active Profile -->
+        <Border Grid.Column="0" Classes="kpi-card">
+          <StackPanel Spacing="8">
+            <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+              <PathIcon Data="{StaticResource IconShield}" Width="15" Height="15" Foreground="{DynamicResource AppAccentBrush}" />
+              <TextBlock Text="ACTIVE PROFILE" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource AppTextMuted}" />
+            </StackPanel>
+            <TextBlock Text="{Binding ActiveProfile}"
+                       FontSize="19"
+                       FontWeight="Bold"
+                       Foreground="{DynamicResource AppTextPrimary}"
+                       TextTrimming="CharacterEllipsis" />
+            <TextBlock Text="{Binding TotalAdaptersCount, StringFormat='{}{0} adapters tracked'}"
+                       FontSize="12"
+                       Foreground="{DynamicResource AppTextMuted}" />
+          </StackPanel>
+        </Border>
+
+        <!-- Latest Snapshot -->
+        <Border Grid.Column="1" Classes="kpi-card">
+          <StackPanel Spacing="8">
+            <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+              <PathIcon Data="{StaticResource IconSnapshots}" Width="15" Height="15" Foreground="{DynamicResource AppAccentBrush}" />
+              <TextBlock Text="LATEST SNAPSHOT" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource AppTextMuted}" />
+            </StackPanel>
+            <TextBlock Text="{Binding LastSnapshotId}"
+                       FontSize="19"
+                       FontWeight="Bold"
+                       Foreground="{DynamicResource AppTextPrimary}"
+                       TextTrimming="CharacterEllipsis" />
+            <TextBlock Text="{Binding LastSnapshotDisplay}"
+                       FontSize="12"
+                       Foreground="{DynamicResource AppTextMuted}"
+                       TextTrimming="CharacterEllipsis" />
+          </StackPanel>
+        </Border>
+
+        <!-- CAS Deduplication -->
+        <Border Grid.Column="2" Classes="kpi-card">
+          <StackPanel Spacing="8">
+            <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+              <PathIcon Data="{StaticResource IconAdapters}" Width="15" Height="15" Foreground="{DynamicResource AppAccentBrush}" />
+              <TextBlock Text="CAS DEDUP RATIO" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource AppTextMuted}" />
+            </StackPanel>
+            <Grid ColumnDefinitions="*,Auto">
+              <TextBlock Grid.Column="0"
+                         Text="{Binding DeduplicationRatioDisplay}"
+                         FontSize="19"
+                         FontWeight="Bold"
+                         Foreground="{DynamicResource AppTextPrimary}" />
+              <TextBlock Grid.Column="1"
+                         Text="{Binding TotalSnapshots, StringFormat='{}{0} total'}"
+                         FontSize="12"
+                         Foreground="{DynamicResource AppTextMuted}"
+                         VerticalAlignment="Bottom" />
+            </Grid>
+            <ProgressBar Minimum="0"
+                         Maximum="100"
+                         Value="{Binding DeduplicationRatioPercent}"
+                         MinWidth="0"
+                         HorizontalAlignment="Stretch"
+                         Height="6"
+                         CornerRadius="3"
+                         Foreground="{DynamicResource AppAccentBrush}" />
+          </StackPanel>
+        </Border>
+
+        <!-- Live Drift -->
+        <Border Grid.Column="3" Classes="kpi-card">
+          <StackPanel Spacing="8">
+            <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+              <PathIcon Data="{StaticResource IconSchedule}" Width="15" Height="15" Foreground="{DynamicResource AppAccentBrush}" />
+              <TextBlock Text="LIVE DRIFT" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource AppTextMuted}" />
+            </StackPanel>
+            <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+              <!-- In Sync Green Pill -->
+              <Border IsVisible="{Binding !HasDrift}"
+                      Background="{DynamicResource AppSuccessBg}"
+                      CornerRadius="12"
+                      Padding="10,4">
+                <TextBlock Text="{Binding DriftPillText}"
+                           FontSize="13"
+                           FontWeight="Bold"
+                           Foreground="{DynamicResource AppSuccessFg}" />
+              </Border>
+              <!-- Drift Warning Amber Pill -->
+              <Border IsVisible="{Binding HasDrift}"
+                      Background="{DynamicResource AppWarningBg}"
+                      CornerRadius="12"
+                      Padding="10,4">
+                <TextBlock Text="{Binding DriftPillText}"
+                           FontSize="13"
+                           FontWeight="Bold"
+                           Foreground="{DynamicResource AppWarningFg}" />
+              </Border>
+            </StackPanel>
+            <TextBlock Text="{Binding DriftBadgeText}"
+                       FontSize="12"
+                       Foreground="{DynamicResource AppTextMuted}"
+                       TextTrimming="CharacterEllipsis" />
+          </StackPanel>
+        </Border>
+      </Grid>
+
+      <!-- Two-Column Interactive Workspace -->
+      <Grid ColumnDefinitions="1.45*,1*" ColumnSpacing="16">
+        <!-- Recent Snapshots Card with One-Click Jump Actions -->
+        <Border Grid.Column="0" Classes="card">
+          <StackPanel Spacing="14">
+            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10">
+              <StackPanel Grid.Column="0" Spacing="2">
+                <TextBlock Text="Recent Snapshots"
+                           FontSize="16"
+                           FontWeight="SemiBold"
+                           Foreground="{DynamicResource AppTextPrimary}" />
+                <TextBlock Text="Jump directly into semantic diff, transactional restore, or Windows Sandbox."
+                           FontSize="12"
+                           TextWrapping="Wrap"
+                           Foreground="{DynamicResource AppTextMuted}" />
+              </StackPanel>
+              <TextBlock Grid.Column="1"
+                         Text="{Binding TotalSnapshots, StringFormat='{}{0} in vault'}"
+                         FontSize="12"
+                         FontWeight="SemiBold"
+                         Foreground="{DynamicResource AppAccentBrush}"
+                         VerticalAlignment="Center" />
+            </Grid>
+
+            <Border IsVisible="{Binding HasNoRecentSnapshots}"
+                    Background="{DynamicResource AppSubtleBg}"
+                    CornerRadius="8"
+                    Padding="16">
+              <StackPanel Spacing="6">
+                <TextBlock Text="No snapshots recorded yet."
+                           FontWeight="SemiBold"
+                           Foreground="{DynamicResource AppTextPrimary}" />
+                <TextBlock Text="Click Quick Capture above to create your first deduplicated workstation snapshot."
+                           FontSize="12"
+                           Foreground="{DynamicResource AppTextMuted}"
+                           TextWrapping="Wrap" />
+              </StackPanel>
+            </Border>
+
+            <ItemsControl ItemsSource="{Binding RecentSnapshots}">
+              <ItemsControl.ItemTemplate>
+                <DataTemplate x:DataType="vm:SnapshotTimelineItem">
+                  <Border Background="{DynamicResource AppSurfaceBg}"
+                          BorderBrush="{DynamicResource AppBorderBrush}"
+                          BorderThickness="1"
+                          CornerRadius="10"
+                          Padding="12,10"
+                          Margin="0,0,0,8">
+                    <StackPanel Spacing="8">
+                      <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                        <TextBlock Grid.Column="0"
+                                   Text="{Binding SnapshotId}"
+                                   FontWeight="SemiBold"
+                                   FontSize="13"
+                                   TextTrimming="CharacterEllipsis"
+                                   Foreground="{DynamicResource AppTextPrimary}" />
+                        <Border Grid.Column="1"
+                                IsVisible="{Binding Pinned}"
+                                Background="{DynamicResource AppAccentSubtleBg}"
+                                CornerRadius="4"
+                                Padding="6,1"
+                                VerticalAlignment="Center">
+                          <TextBlock Text="PINNED"
+                                     FontSize="10"
+                                     FontWeight="Bold"
+                                     Foreground="{DynamicResource AppAccentBrush}" />
+                        </Border>
+                      </Grid>
+                      <WrapPanel Orientation="Horizontal">
+                        <TextBlock Text="{Binding CreatedUtcDisplay}"
+                                   FontSize="11"
+                                   Margin="0,0,10,0"
+                                   Foreground="{DynamicResource AppTextMuted}" />
+                        <TextBlock Text="{Binding LabelDisplay}"
+                                   FontSize="11"
+                                   Margin="0,0,10,0"
+                                   Foreground="{DynamicResource AppTextMuted}" />
+                        <TextBlock Text="{Binding SizeSummary}"
+                                   FontSize="11"
+                                   Foreground="{DynamicResource AppAccentBrush}" />
+                      </WrapPanel>
+                      <StackPanel Orientation="Horizontal" Spacing="6">
+                        <Button Classes="pill"
+                                Content="Diff"
+                                Command="{Binding #Root.((vm:DashboardViewModel)DataContext).OpenSnapshotDiffCommand}"
+                                CommandParameter="{Binding}" />
+                        <Button Classes="pill"
+                                Content="Restore"
+                                Command="{Binding #Root.((vm:DashboardViewModel)DataContext).OpenSnapshotRestoreCommand}"
+                                CommandParameter="{Binding}" />
+                        <Button Classes="pill"
+                                Content="Sandbox"
+                                Command="{Binding #Root.((vm:DashboardViewModel)DataContext).OpenSnapshotSandboxCommand}"
+                                CommandParameter="{Binding}" />
+                      </StackPanel>
+                    </StackPanel>
+                  </Border>
+                </DataTemplate>
+              </ItemsControl.ItemTemplate>
+            </ItemsControl>
+          </StackPanel>
+        </Border>
+
+        <!-- Right Column: Adapter Catalog Summary + Quick Launch -->
+        <StackPanel Grid.Column="1" Spacing="16">
+          <Border Classes="card">
+            <StackPanel Spacing="12">
+              <TextBlock Text="Adapter Catalog Summary"
+                         FontSize="16"
+                         FontWeight="SemiBold"
+                         Foreground="{DynamicResource AppTextPrimary}" />
+              <Grid ColumnDefinitions="*,*,*" ColumnSpacing="10">
+                <Border Grid.Column="0" Background="{DynamicResource AppSurfaceBg}" BorderBrush="{DynamicResource AppBorderBrush}" BorderThickness="1" CornerRadius="8" Padding="10">
+                  <StackPanel Spacing="2">
+                    <TextBlock Text="Apps" FontSize="11" Foreground="{DynamicResource AppTextMuted}" />
+                    <TextBlock Text="{Binding AppAdaptersCount}" FontSize="20" FontWeight="Bold" Foreground="{DynamicResource AppAccentBrush}" />
+                  </StackPanel>
+                </Border>
+                <Border Grid.Column="1" Background="{DynamicResource AppSurfaceBg}" BorderBrush="{DynamicResource AppBorderBrush}" BorderThickness="1" CornerRadius="8" Padding="10">
+                  <StackPanel Spacing="2">
+                    <TextBlock Text="System" FontSize="11" Foreground="{DynamicResource AppTextMuted}" />
+                    <TextBlock Text="{Binding SystemAdaptersCount}" FontSize="20" FontWeight="Bold" Foreground="{DynamicResource AppSuccessFg}" />
+                  </StackPanel>
+                </Border>
+                <Border Grid.Column="2" Background="{DynamicResource AppSurfaceBg}" BorderBrush="{DynamicResource AppBorderBrush}" BorderThickness="1" CornerRadius="8" Padding="10">
+                  <StackPanel Spacing="2">
+                    <TextBlock Text="Rescue" FontSize="11" Foreground="{DynamicResource AppTextMuted}" />
+                    <TextBlock Text="{Binding RescueAdaptersCount}" FontSize="20" FontWeight="Bold" Foreground="{DynamicResource AppWarningFg}" />
+                  </StackPanel>
+                </Border>
+              </Grid>
+              <Button Classes="secondary"
+                      Content="Browse Workstation Adapters"
+                      Command="{Binding OpenWorkstationCommand}"
+                      HorizontalAlignment="Stretch" />
+            </StackPanel>
+          </Border>
+
+          <Border Classes="card">
+            <StackPanel Spacing="10">
+              <TextBlock Text="Quick Launch"
+                         FontSize="16"
+                         FontWeight="SemiBold"
+                         Foreground="{DynamicResource AppTextPrimary}" />
+              <Button Classes="secondary"
+                      Command="{Binding OpenRescueLearnCommand}"
+                      HorizontalAlignment="Stretch"
+                      HorizontalContentAlignment="Left">
+                <Grid ColumnDefinitions="Auto,*" ColumnSpacing="10">
+                  <PathIcon Grid.Column="0" Data="{StaticResource IconRescue}" Width="16" Height="16" VerticalAlignment="Center" Foreground="{DynamicResource AppWarningFg}" />
+                  <StackPanel Grid.Column="1" Spacing="2">
+                    <TextBlock Text="Dead-SSD Rescue &amp; Learn Recorder" FontWeight="SemiBold" TextWrapping="Wrap" />
+                    <TextBlock Text="Inspect offline Windows drives or synthesize YAML adapters" FontSize="11" TextWrapping="Wrap" Foreground="{DynamicResource AppTextMuted}" />
+                  </StackPanel>
+                </Grid>
+              </Button>
+              <Button Classes="secondary"
+                      Command="{Binding OpenScheduleCommand}"
+                      HorizontalAlignment="Stretch"
+                      HorizontalContentAlignment="Left">
+                <Grid ColumnDefinitions="Auto,*" ColumnSpacing="10">
+                  <PathIcon Grid.Column="0" Data="{StaticResource IconSchedule}" Width="16" Height="16" VerticalAlignment="Center" Foreground="{DynamicResource AppSuccessFg}" />
+                  <StackPanel Grid.Column="1" Spacing="2">
+                    <TextBlock Text="Task Scheduler Automation" FontWeight="SemiBold" TextWrapping="Wrap" />
+                    <TextBlock Text="Configure DriftCheck and AutoSnapshot intervals" FontSize="11" TextWrapping="Wrap" Foreground="{DynamicResource AppTextMuted}" />
+                  </StackPanel>
+                </Grid>
+              </Button>
+            </StackPanel>
+          </Border>
+        </StackPanel>
+      </Grid>
     </StackPanel>
-
-    <TextBlock Text="{Binding StatusMessage}" Foreground="{DynamicResource AppTextMuted}" FontSize="12" />
-  </StackPanel>
+  </ScrollViewer>
 </UserControl>

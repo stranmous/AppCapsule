@@ -1,4 +1,6 @@
+using System.Collections.ObjectModel;
 using System.Globalization;
+using AppCapsule.Core.Adapters;
 using AppCapsule.Desktop.Services;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
@@ -6,12 +8,18 @@ using CommunityToolkit.Mvvm.Input;
 namespace AppCapsule.Desktop.ViewModels;
 
 /// <summary>
-/// Dashboard view model displaying active profile, last snapshot timestamp, CAS deduplication ratio,
-/// live drift badge, and quick scan/capture triggers (Spec §8.9).
+/// Interactive Dashboard view model displaying KPI cards, CAS deduplication progress,
+/// live drift pill, recent snapshots with one-click Diff/Restore/Sandbox jump actions,
+/// adapter catalog breakdown, and Quick Launch cards (Spec §8.9).
 /// </summary>
 public sealed partial class DashboardViewModel : ViewModelBase
 {
     private readonly IDesktopVaultService _vaultService;
+    private readonly Action<DesktopNavSection>? _navigateAction;
+    private readonly Func<string, Task>? _openDiffAction;
+    private readonly Func<string, bool, Task>? _openRestoreAction;
+
+    public ObservableCollection<SnapshotTimelineItem> RecentSnapshots { get; } = [];
 
     [ObservableProperty]
     private string _activeProfile = "Default Workstation";
@@ -40,11 +48,38 @@ public sealed partial class DashboardViewModel : ViewModelBase
     [ObservableProperty]
     private bool _hasDrift;
 
-    public DashboardViewModel(IDesktopVaultService vaultService)
+    [ObservableProperty]
+    private bool _hasNoRecentSnapshots = true;
+
+    [ObservableProperty]
+    private int _totalAdaptersCount;
+
+    [ObservableProperty]
+    private int _appAdaptersCount;
+
+    [ObservableProperty]
+    private int _systemAdaptersCount;
+
+    [ObservableProperty]
+    private int _rescueAdaptersCount;
+
+    public string DriftPillText => HasDrift ? $"{DriftChangeCount} Changes" : "In Sync";
+
+    public DashboardViewModel(
+        IDesktopVaultService vaultService,
+        Action<DesktopNavSection>? navigateAction = null,
+        Func<string, Task>? openDiffAction = null,
+        Func<string, bool, Task>? openRestoreAction = null)
     {
         ArgumentNullException.ThrowIfNull(vaultService);
         _vaultService = vaultService;
+        _navigateAction = navigateAction;
+        _openDiffAction = openDiffAction;
+        _openRestoreAction = openRestoreAction;
     }
+
+    partial void OnHasDriftChanged(bool value) => OnPropertyChanged(nameof(DriftPillText));
+    partial void OnDriftChangeCountChanged(int value) => OnPropertyChanged(nameof(DriftPillText));
 
     [RelayCommand]
     public Task RefreshAsync(CancellationToken ct = default) => RunSafeAsync(async token =>
@@ -61,7 +96,23 @@ public sealed partial class DashboardViewModel : ViewModelBase
         DriftChangeCount = data.DriftChangeCount;
         DriftBadgeText = data.DriftBadgeText;
         HasDrift = data.DriftChangeCount > 0;
-        StatusMessage = $"Vault loaded ({TotalSnapshots} snapshot(s)).";
+
+        var snapshots = await _vaultService.LoadSnapshotsAsync(token).ConfigureAwait(false);
+        RecentSnapshots.Clear();
+        foreach (var snap in snapshots.Take(5))
+        {
+            RecentSnapshots.Add(new SnapshotTimelineItem(snap));
+        }
+
+        HasNoRecentSnapshots = RecentSnapshots.Count == 0;
+
+        var adapters = await _vaultService.LoadAdaptersAsync(ActiveProfile, token).ConfigureAwait(false);
+        TotalAdaptersCount = adapters.Count;
+        SystemAdaptersCount = adapters.Count(static a => a.Category == AdapterCategory.System);
+        RescueAdaptersCount = adapters.Count(static a => a.Category == AdapterCategory.Rescue);
+        AppAdaptersCount = TotalAdaptersCount - SystemAdaptersCount - RescueAdaptersCount;
+
+        StatusMessage = $"Vault loaded ({TotalSnapshots} snapshot(s), {TotalAdaptersCount} adapter(s)).";
     }, ct);
 
     [RelayCommand]
@@ -84,6 +135,15 @@ public sealed partial class DashboardViewModel : ViewModelBase
         TotalSnapshots = data.TotalSnapshots;
         DeduplicationRatioPercent = data.DeduplicationRatioPercent;
         DeduplicationRatioDisplay = string.Create(CultureInfo.InvariantCulture, $"{data.DeduplicationRatioPercent:F1}%");
+
+        var snapshots = await _vaultService.LoadSnapshotsAsync(token).ConfigureAwait(false);
+        RecentSnapshots.Clear();
+        foreach (var snap in snapshots.Take(5))
+        {
+            RecentSnapshots.Add(new SnapshotTimelineItem(snap));
+        }
+
+        HasNoRecentSnapshots = RecentSnapshots.Count == 0;
     }, ct);
 
     [RelayCommand]
@@ -96,4 +156,46 @@ public sealed partial class DashboardViewModel : ViewModelBase
             ErrorMessage = result.Message;
         }
     }, ct);
+
+    [RelayCommand]
+    public Task OpenSnapshotDiffAsync(SnapshotTimelineItem? item, CancellationToken ct = default) => RunSafeAsync(async _ =>
+    {
+        if (item is null || _openDiffAction is null)
+        {
+            return;
+        }
+
+        await _openDiffAction(item.SnapshotId).ConfigureAwait(false);
+    }, ct);
+
+    [RelayCommand]
+    public Task OpenSnapshotRestoreAsync(SnapshotTimelineItem? item, CancellationToken ct = default) => RunSafeAsync(async _ =>
+    {
+        if (item is null || _openRestoreAction is null)
+        {
+            return;
+        }
+
+        await _openRestoreAction(item.SnapshotId, false).ConfigureAwait(false);
+    }, ct);
+
+    [RelayCommand]
+    public Task OpenSnapshotSandboxAsync(SnapshotTimelineItem? item, CancellationToken ct = default) => RunSafeAsync(async _ =>
+    {
+        if (item is null || _openRestoreAction is null)
+        {
+            return;
+        }
+
+        await _openRestoreAction(item.SnapshotId, true).ConfigureAwait(false);
+    }, ct);
+
+    [RelayCommand]
+    public void OpenWorkstation() => _navigateAction?.Invoke(DesktopNavSection.Workstation);
+
+    [RelayCommand]
+    public void OpenRescueLearn() => _navigateAction?.Invoke(DesktopNavSection.RescueLearn);
+
+    [RelayCommand]
+    public void OpenSchedule() => _navigateAction?.Invoke(DesktopNavSection.Schedule);
 }

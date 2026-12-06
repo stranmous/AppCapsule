@@ -5,46 +5,227 @@
              x:Class="AppCapsule.Desktop.Views.WorkstationView"
              x:DataType="vm:WorkstationViewModel"
              x:CompileBindings="True">
-  <StackPanel Spacing="14">
-    <TextBlock Text="Workstation &amp; Adapters" FontSize="24" FontWeight="SemiBold" Foreground="{DynamicResource AppTextPrimary}" />
-    <ProgressBar IsIndeterminate="True" IsVisible="{Binding IsBusy}" Height="4" />
 
-    <Border IsVisible="{Binding HasError}" Background="{DynamicResource AppDangerBg}" CornerRadius="6" Padding="10">
-      <TextBlock Text="{Binding ErrorMessage}" Foreground="{DynamicResource AppDangerFg}" FontSize="12" TextWrapping="Wrap" />
-    </Border>
+  <DockPanel LastChildFill="True">
+    <!-- Header & Filter Controls -->
+    <StackPanel DockPanel.Dock="Top" Spacing="14" Margin="0,0,0,16">
+      <Grid ColumnDefinitions="*,Auto">
+        <StackPanel Grid.Column="0" Spacing="4">
+          <TextBlock Text="Workstation &amp; Adapters"
+                     FontSize="26"
+                     FontWeight="Bold"
+                     Foreground="{DynamicResource AppTextPrimary}" />
+          <TextBlock Text="Filter declarative YAML adapters by category, install channel, or keyword and inspect elevation requirements."
+                     FontSize="13"
+                     Foreground="{DynamicResource AppTextMuted}" />
+        </StackPanel>
 
-    <WrapPanel Orientation="Horizontal">
-      <ComboBox ItemsSource="{Binding Profiles}" SelectedItem="{Binding SelectedProfile}" Width="200" Margin="0,0,10,8" />
-      <TextBox PlaceholderText="Search adapters..." Text="{Binding SearchQuery}" Width="240" Margin="0,0,10,8" />
-      <ComboBox ItemsSource="{Binding ChannelFilters}" SelectedItem="{Binding SelectedChannelFilter}" Width="140" Margin="0,0,10,8" />
-      <Button Content="Refresh" Command="{Binding RefreshCommand}" Padding="14,6" Margin="0,0,0,8" />
-    </WrapPanel>
+        <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
+          <Button Classes="secondary" Content="Refresh" Command="{Binding RefreshCommand}" />
+          <Button Classes="primary" Content="Capture All" Command="{Binding CaptureAllCommand}" />
+        </StackPanel>
+      </Grid>
 
-    <Border IsVisible="{Binding IsEmptyState}" Background="{DynamicResource AppCardBg}" BorderBrush="{DynamicResource AppBorderBrush}" BorderThickness="1" CornerRadius="6" Padding="16">
-      <TextBlock Text="No adapters match the current filter. Try clearing the search query or clicking Refresh." Foreground="{DynamicResource AppTextMuted}" />
-    </Border>
+      <!-- Filter Toolbar Card -->
+      <Border Classes="card" Padding="14">
+        <StackPanel Spacing="12">
+          <!-- Category Filter Chips -->
+          <WrapPanel Orientation="Horizontal" ItemSpacing="8" LineSpacing="8">
+            <Button Classes="pill" Classes.active="{Binding IsCategoryAll}" Content="All" Command="{Binding SelectCategoryCommand}" CommandParameter="All" />
+            <Button Classes="pill" Classes.active="{Binding IsCategoryDev}" Content="Dev" Command="{Binding SelectCategoryCommand}" CommandParameter="Dev" />
+            <Button Classes="pill" Classes.active="{Binding IsCategoryCreator}" Content="Creator" Command="{Binding SelectCategoryCommand}" CommandParameter="Creator" />
+            <Button Classes="pill" Classes.active="{Binding IsCategoryUtility}" Content="Utility" Command="{Binding SelectCategoryCommand}" CommandParameter="Utility" />
+            <Button Classes="pill" Classes.active="{Binding IsCategorySystem}" Content="System" Command="{Binding SelectCategoryCommand}" CommandParameter="System" />
+            <Button Classes="pill" Classes.active="{Binding IsCategoryOffline}" Content="Offline" Command="{Binding SelectCategoryCommand}" CommandParameter="Offline" />
+          </WrapPanel>
 
-    <ItemsControl ItemsSource="{Binding FilteredAdapters}">
-      <ItemsControl.ItemTemplate>
-        <DataTemplate DataType="{x:Type svc:DesktopAdapterSummary}">
-          <Border Background="{DynamicResource AppCardBg}" BorderBrush="{DynamicResource AppBorderBrush}" BorderThickness="1" CornerRadius="6" Padding="12" Margin="0,0,0,8">
-            <Grid ColumnDefinitions="*,Auto,Auto">
-              <StackPanel Grid.Column="0" Spacing="2">
-                <TextBlock Text="{Binding Name}" FontWeight="SemiBold" FontSize="14" Foreground="{DynamicResource AppTextPrimary}" />
-                <TextBlock Text="{Binding Id}" Foreground="{DynamicResource AppTextMuted}" FontSize="12" />
-              </StackPanel>
-              <Border Grid.Column="1" Background="{DynamicResource AppSubtleBg}" CornerRadius="4" Padding="8,4" Margin="0,0,8,0" VerticalAlignment="Center">
-                <TextBlock Text="{Binding Channel}" FontSize="11" Foreground="{DynamicResource AppAccentBrush}" />
-              </Border>
-              <Border Grid.Column="2" Background="{DynamicResource AppSuccessBg}" CornerRadius="4" Padding="8,4" VerticalAlignment="Center">
-                <TextBlock Text="{Binding SupportLevel}" FontSize="11" Foreground="{DynamicResource AppSuccessFg}" />
-              </Border>
-            </Grid>
+          <!-- Search + Channel + Profile -->
+          <Grid ColumnDefinitions="*,170,210,Auto" ColumnSpacing="10">
+            <TextBox Grid.Column="0"
+                     Text="{Binding SearchQuery}"
+                     PlaceholderText="Search by adapter ID, name, or category..." />
+            <ComboBox Grid.Column="1"
+                      ItemsSource="{Binding ChannelFilters}"
+                      SelectedItem="{Binding SelectedChannelFilter}"
+                      HorizontalAlignment="Stretch" />
+            <ComboBox Grid.Column="2"
+                      ItemsSource="{Binding Profiles}"
+                      SelectedItem="{Binding SelectedProfile}"
+                      HorizontalAlignment="Stretch" />
+            <Button Grid.Column="3"
+                    Classes="secondary"
+                    Content="Clear Filters"
+                    Command="{Binding ClearFiltersCommand}" />
+          </Grid>
+        </StackPanel>
+      </Border>
+    </StackPanel>
+
+    <!-- Master-Detail Workspace -->
+    <Grid ColumnDefinitions="1.35*,1*" ColumnSpacing="16">
+      <!-- Left: Styled Adapter List -->
+      <Border Grid.Column="0" Classes="card" Padding="14">
+        <DockPanel LastChildFill="True">
+          <Border DockPanel.Dock="Top"
+                  IsVisible="{Binding IsEmptyState}"
+                  Background="{DynamicResource AppSubtleBg}"
+                  CornerRadius="8"
+                  Padding="16"
+                  Margin="0,0,0,8">
+            <StackPanel Spacing="6">
+              <TextBlock Text="No adapters match the active filters."
+                         FontWeight="SemiBold"
+                         Foreground="{DynamicResource AppTextPrimary}" />
+              <TextBlock Text="Try clearing the search query or switching category/channel filters."
+                         FontSize="12"
+                         Foreground="{DynamicResource AppTextMuted}" />
+            </StackPanel>
           </Border>
-        </DataTemplate>
-      </ItemsControl.ItemTemplate>
-    </ItemsControl>
 
-    <TextBlock Text="{Binding StatusMessage}" Foreground="{DynamicResource AppTextMuted}" FontSize="12" />
-  </StackPanel>
+          <ListBox Classes="capsule-list"
+                   ItemsSource="{Binding FilteredAdapters}"
+                   SelectedItem="{Binding SelectedAdapter}">
+            <ListBox.ItemTemplate>
+              <DataTemplate x:DataType="svc:DesktopAdapterSummary">
+                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+                  <StackPanel Grid.Column="0" Spacing="3">
+                    <StackPanel Orientation="Horizontal" Spacing="8">
+                      <TextBlock Text="{Binding Name}"
+                                 FontWeight="SemiBold"
+                                 FontSize="14"
+                                 Foreground="{DynamicResource AppTextPrimary}" />
+                      <TextBlock Text="{Binding Id}"
+                                 FontSize="12"
+                                 FontFamily="Consolas, monospace"
+                                 Foreground="{DynamicResource AppTextMuted}"
+                                 VerticalAlignment="Center" />
+                    </StackPanel>
+                    <StackPanel Orientation="Horizontal" Spacing="8">
+                      <Border Background="{DynamicResource AppSubtleBg}" CornerRadius="4" Padding="6,2">
+                        <TextBlock Text="{Binding Category}" FontSize="11" Foreground="{DynamicResource AppTextMuted}" />
+                      </Border>
+                      <Border Background="{DynamicResource AppSubtleBg}" CornerRadius="4" Padding="6,2">
+                        <TextBlock Text="{Binding Channel}" FontSize="11" Foreground="{DynamicResource AppAccentBrush}" />
+                      </Border>
+                      <Border Background="{DynamicResource AppSubtleBg}" CornerRadius="4" Padding="6,2">
+                        <TextBlock Text="{Binding SupportLevel}" FontSize="11" Foreground="{DynamicResource AppTextMuted}" />
+                      </Border>
+                    </StackPanel>
+                  </StackPanel>
+
+                  <StackPanel Grid.Column="1" VerticalAlignment="Center" HorizontalAlignment="Right" Spacing="4">
+                    <TextBlock Text="{Binding VersionDisplay}"
+                               FontSize="12"
+                               FontWeight="SemiBold"
+                               Foreground="{DynamicResource AppTextPrimary}"
+                               HorizontalAlignment="Right" />
+                    <Border IsVisible="{Binding RequiresElevation}"
+                            Background="{DynamicResource AppWarningBg}"
+                            CornerRadius="4"
+                            Padding="6,1"
+                            HorizontalAlignment="Right">
+                      <TextBlock Text="ADMIN" FontSize="10" FontWeight="Bold" Foreground="{DynamicResource AppWarningFg}" />
+                    </Border>
+                  </StackPanel>
+                </Grid>
+              </DataTemplate>
+            </ListBox.ItemTemplate>
+          </ListBox>
+        </DockPanel>
+      </Border>
+
+      <!-- Right: Elevated Adapter Inspector Panel -->
+      <Border Grid.Column="1" Classes="card">
+        <ScrollViewer>
+          <StackPanel Spacing="14">
+            <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+              <PathIcon Data="{StaticResource IconAdapters}" Width="16" Height="16" Foreground="{DynamicResource AppAccentBrush}" />
+              <TextBlock Text="Adapter Inspector"
+                         FontSize="16"
+                         FontWeight="SemiBold"
+                         Foreground="{DynamicResource AppTextPrimary}" />
+            </StackPanel>
+
+            <Border IsVisible="{Binding !HasSelectedAdapter}"
+                    Background="{DynamicResource AppSubtleBg}"
+                    CornerRadius="8"
+                    Padding="16">
+              <TextBlock Text="Select an adapter from the list to inspect its metadata, install channel, support tier, and UAC elevation policy."
+                         FontSize="13"
+                         TextWrapping="Wrap"
+                         Foreground="{DynamicResource AppTextMuted}" />
+            </Border>
+
+            <StackPanel IsVisible="{Binding HasSelectedAdapter}" Spacing="14">
+              <StackPanel Spacing="4">
+                <TextBlock Text="{Binding SelectedAdapter.Name}"
+                           FontSize="20"
+                           FontWeight="Bold"
+                           Foreground="{DynamicResource AppTextPrimary}" />
+                <TextBlock Text="{Binding SelectedAdapter.Id}"
+                           FontSize="12"
+                           FontFamily="Consolas, monospace"
+                           Foreground="{DynamicResource AppAccentBrush}" />
+              </StackPanel>
+
+              <Grid ColumnDefinitions="*,*" RowDefinitions="Auto,Auto" ColumnSpacing="10" RowSpacing="10">
+                <Border Grid.Row="0" Grid.Column="0" Background="{DynamicResource AppSurfaceBg}" BorderBrush="{DynamicResource AppBorderBrush}" BorderThickness="1" CornerRadius="8" Padding="10">
+                  <StackPanel Spacing="2">
+                    <TextBlock Text="CATEGORY" FontSize="10" FontWeight="SemiBold" Foreground="{DynamicResource AppTextMuted}" />
+                    <TextBlock Text="{Binding SelectedAdapter.Category}" FontSize="14" FontWeight="SemiBold" Foreground="{DynamicResource AppTextPrimary}" />
+                  </StackPanel>
+                </Border>
+                <Border Grid.Row="0" Grid.Column="1" Background="{DynamicResource AppSurfaceBg}" BorderBrush="{DynamicResource AppBorderBrush}" BorderThickness="1" CornerRadius="8" Padding="10">
+                  <StackPanel Spacing="2">
+                    <TextBlock Text="CHANNEL" FontSize="10" FontWeight="SemiBold" Foreground="{DynamicResource AppTextMuted}" />
+                    <TextBlock Text="{Binding SelectedAdapter.Channel}" FontSize="14" FontWeight="SemiBold" Foreground="{DynamicResource AppAccentBrush}" />
+                  </StackPanel>
+                </Border>
+                <Border Grid.Row="1" Grid.Column="0" Background="{DynamicResource AppSurfaceBg}" BorderBrush="{DynamicResource AppBorderBrush}" BorderThickness="1" CornerRadius="8" Padding="10">
+                  <StackPanel Spacing="2">
+                    <TextBlock Text="SUPPORT TIER" FontSize="10" FontWeight="SemiBold" Foreground="{DynamicResource AppTextMuted}" />
+                    <TextBlock Text="{Binding SelectedAdapter.SupportLevel}" FontSize="14" FontWeight="SemiBold" Foreground="{DynamicResource AppTextPrimary}" />
+                  </StackPanel>
+                </Border>
+                <Border Grid.Row="1" Grid.Column="1" Background="{DynamicResource AppSurfaceBg}" BorderBrush="{DynamicResource AppBorderBrush}" BorderThickness="1" CornerRadius="8" Padding="10">
+                  <StackPanel Spacing="2">
+                    <TextBlock Text="VERSION" FontSize="10" FontWeight="SemiBold" Foreground="{DynamicResource AppTextMuted}" />
+                    <TextBlock Text="{Binding SelectedAdapter.VersionDisplay}" FontSize="14" FontWeight="SemiBold" Foreground="{DynamicResource AppTextPrimary}" />
+                  </StackPanel>
+                </Border>
+              </Grid>
+
+              <Border Background="{DynamicResource AppSurfaceBg}"
+                      BorderBrush="{DynamicResource AppBorderBrush}"
+                      BorderThickness="1"
+                      CornerRadius="8"
+                      Padding="12">
+                <StackPanel Spacing="4">
+                  <TextBlock Text="ELEVATION POLICY" FontSize="10" FontWeight="SemiBold" Foreground="{DynamicResource AppTextMuted}" />
+                  <TextBlock Text="{Binding SelectedAdapterElevationBadge}"
+                             FontSize="13"
+                             FontWeight="SemiBold"
+                             Foreground="{DynamicResource AppTextPrimary}" />
+                </StackPanel>
+              </Border>
+
+              <Border Background="{DynamicResource AppSurfaceBg}"
+                      BorderBrush="{DynamicResource AppBorderBrush}"
+                      BorderThickness="1"
+                      CornerRadius="8"
+                      Padding="12">
+                <StackPanel Spacing="4">
+                  <TextBlock Text="ACTIVE PROFILE" FontSize="10" FontWeight="SemiBold" Foreground="{DynamicResource AppTextMuted}" />
+                  <TextBlock Text="{Binding SelectedProfile}"
+                             FontSize="13"
+                             FontWeight="SemiBold"
+                             Foreground="{DynamicResource AppTextPrimary}" />
+                </StackPanel>
+              </Border>
+            </StackPanel>
+          </StackPanel>
+        </ScrollViewer>
+      </Border>
+    </Grid>
+  </DockPanel>
 </UserControl>

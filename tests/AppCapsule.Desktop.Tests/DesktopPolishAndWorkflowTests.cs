@@ -196,16 +196,18 @@ public sealed class DesktopPolishAndWorkflowTests : IDisposable
         await vm.InitializeOnOpenedAsync(ct);
         Assert.Equal(1, countingVault.DashboardLoads);
 
-        // Lazy first-visit loads for Workstation, Snapshots, Schedule
+        // Lazy first-visit loads for Workstation, Snapshots, Schedule (each tab triggers at most 1 load on first visit)
+        var adaptersBeforeWorkstation = countingVault.AdaptersLoads;
         await vm.NavigateAndLoadAsync(DesktopNavSection.Workstation, ct);
         Assert.True(vm.IsWorkstationActive);
         await vm.NavigateAndLoadAsync(DesktopNavSection.Workstation, ct);
-        Assert.Equal(1, countingVault.AdaptersLoads);
+        Assert.Equal(adaptersBeforeWorkstation + 1, countingVault.AdaptersLoads);
 
+        var snapshotsBeforeSnapshots = countingVault.SnapshotsLoads;
         await vm.NavigateAndLoadAsync(DesktopNavSection.Snapshots, ct);
         Assert.True(vm.IsSnapshotsActive);
         await vm.NavigateAndLoadAsync(DesktopNavSection.Snapshots, ct);
-        Assert.Equal(1, countingVault.SnapshotsLoads);
+        Assert.Equal(snapshotsBeforeSnapshots + 1, countingVault.SnapshotsLoads);
 
         await vm.NavigateAndLoadAsync(DesktopNavSection.Schedule, ct);
         Assert.True(vm.IsScheduleActive);

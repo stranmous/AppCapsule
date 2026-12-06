@@ -6,37 +6,43 @@
     <ResourceDictionary>
       <ResourceDictionary.ThemeDictionaries>
         <ResourceDictionary x:Key="Dark">
-          <SolidColorBrush x:Key="AppSidebarBg" Color="#161B26" />
-          <SolidColorBrush x:Key="AppSurfaceBg" Color="#0F172A" />
-          <SolidColorBrush x:Key="AppCardBg" Color="#1E293B" />
-          <SolidColorBrush x:Key="AppSubtleBg" Color="#0B1220" />
-          <SolidColorBrush x:Key="AppStatusBarBg" Color="#111622" />
-          <SolidColorBrush x:Key="AppBorderBrush" Color="#2A3244" />
+          <SolidColorBrush x:Key="AppSidebarBg" Color="#0F141F" />
+          <SolidColorBrush x:Key="AppSurfaceBg" Color="#131A27" />
+          <SolidColorBrush x:Key="AppCardBg" Color="#1B2435" />
+          <SolidColorBrush x:Key="AppCardHoverBg" Color="#232F44" />
+          <SolidColorBrush x:Key="AppSubtleBg" Color="#0C111B" />
+          <SolidColorBrush x:Key="AppStatusBarBg" Color="#0D121C" />
+          <SolidColorBrush x:Key="AppBorderBrush" Color="#2A364D" />
           <SolidColorBrush x:Key="AppTextPrimary" Color="#F8FAFC" />
           <SolidColorBrush x:Key="AppTextMuted" Color="#94A3B8" />
           <SolidColorBrush x:Key="AppAccentBrush" Color="#38BDF8" />
-          <SolidColorBrush x:Key="AppAccentSubtleBg" Color="#16324A" />
-          <SolidColorBrush x:Key="AppSuccessBg" Color="#143524" />
+          <SolidColorBrush x:Key="AppAccentHoverBrush" Color="#0EA5E9" />
+          <SolidColorBrush x:Key="AppAccentSubtleBg" Color="#14324A" />
+          <SolidColorBrush x:Key="AppAccentForeground" Color="#082F49" />
+          <SolidColorBrush x:Key="AppSuccessBg" Color="#123222" />
           <SolidColorBrush x:Key="AppSuccessFg" Color="#4ADE80" />
-          <SolidColorBrush x:Key="AppWarningBg" Color="#3B2B12" />
+          <SolidColorBrush x:Key="AppWarningBg" Color="#382811" />
           <SolidColorBrush x:Key="AppWarningFg" Color="#FBBF24" />
-          <SolidColorBrush x:Key="AppDangerBg" Color="#3B1D1D" />
+          <SolidColorBrush x:Key="AppDangerBg" Color="#3D1A1E" />
           <SolidColorBrush x:Key="AppDangerFg" Color="#FCA5A5" />
-          <SolidColorBrush x:Key="AppNoiseBg" Color="#262E3D" />
+          <SolidColorBrush x:Key="AppNoiseBg" Color="#242E40" />
           <SolidColorBrush x:Key="AppNoiseFg" Color="#94A3B8" />
         </ResourceDictionary>
 
         <ResourceDictionary x:Key="Light">
-          <SolidColorBrush x:Key="AppSidebarBg" Color="#F1F5F9" />
+          <SolidColorBrush x:Key="AppSidebarBg" Color="#EEF2F7" />
           <SolidColorBrush x:Key="AppSurfaceBg" Color="#F8FAFC" />
           <SolidColorBrush x:Key="AppCardBg" Color="#FFFFFF" />
+          <SolidColorBrush x:Key="AppCardHoverBg" Color="#F1F5F9" />
           <SolidColorBrush x:Key="AppSubtleBg" Color="#E2E8F0" />
           <SolidColorBrush x:Key="AppStatusBarBg" Color="#E2E8F0" />
           <SolidColorBrush x:Key="AppBorderBrush" Color="#CBD5E1" />
           <SolidColorBrush x:Key="AppTextPrimary" Color="#0F172A" />
           <SolidColorBrush x:Key="AppTextMuted" Color="#475569" />
           <SolidColorBrush x:Key="AppAccentBrush" Color="#0284C7" />
+          <SolidColorBrush x:Key="AppAccentHoverBrush" Color="#0369A1" />
           <SolidColorBrush x:Key="AppAccentSubtleBg" Color="#DBEAFE" />
+          <SolidColorBrush x:Key="AppAccentForeground" Color="#FFFFFF" />
           <SolidColorBrush x:Key="AppSuccessBg" Color="#DCFCE7" />
           <SolidColorBrush x:Key="AppSuccessFg" Color="#15803D" />
           <SolidColorBrush x:Key="AppWarningBg" Color="#FEF3C7" />
@@ -47,22 +53,144 @@
           <SolidColorBrush x:Key="AppNoiseFg" Color="#475569" />
         </ResourceDictionary>
       </ResourceDictionary.ThemeDictionaries>
+
+      <!-- Crisp Vector PathIcon Geometries -->
+      <StreamGeometry x:Key="IconShield">M12,2 L4,5.5 V11.5 C4,16.8 7.4,21.6 12,23 C16.6,21.6 20,16.8 20,11.5 V5.5 L12,2 Z M11,16.5 L7.5,13 L8.9,11.6 L11,13.7 L15.6,9.1 L17,10.5 L11,16.5 Z</StreamGeometry>
+      <StreamGeometry x:Key="IconDashboard">M3,3 H11 V11 H3 Z M13,3 H21 V9 H13 Z M13,11 H21 V21 H13 Z M3,13 H11 V21 H3 Z</StreamGeometry>
+      <StreamGeometry x:Key="IconAdapters">M4,6 H20 V10 H4 Z M4,14 H20 V18 H4 Z M7,7.5 H9 V8.5 H7 Z M7,15.5 H9 V16.5 H7 Z</StreamGeometry>
+      <StreamGeometry x:Key="IconSnapshots">M12,3 A9,9 0 1 1 3.5,15 H5.7 A7,7 0 1 0 12,5 V8 L7.5,4.5 L12,1 V3 Z M11,8 H13 V12.5 L16.2,14.4 L15.2,16.1 L11,13.5 V8 Z</StreamGeometry>
+      <StreamGeometry x:Key="IconRestore">M12,4 V1 L7,5.5 L12,10 V7 A6,6 0 1 1 6,13 H4 A8,8 0 1 0 12,4 Z</StreamGeometry>
+      <StreamGeometry x:Key="IconRescue">M19,3 H5 C3.9,3 3,3.9 3,5 V19 C3,20.1 3.9,21 5,21 H19 C20.1,21 21,20.1 21,19 V5 C21,3.9 20.1,3 19,3 Z M15,13 H13 V15 H11 V13 H9 V11 H11 V9 H13 V11 H15 V13 Z</StreamGeometry>
+      <StreamGeometry x:Key="IconSchedule">M12,2 A10,10 0 1 0 22,12 A10,10 0 0 0 12,2 Z M12,20 A8,8 0 1 1 20,12 A8,8 0 0 1 12,20 Z M12.5,7 H11 V13 L16.2,16.1 L17,14.9 L12.5,12.2 V7 Z</StreamGeometry>
+      <StreamGeometry x:Key="IconTheme">M12,3 A9,9 0 1 0 21,12 C21,11.5 20.9,11 20.8,10.5 A7,7 0 0 1 13.5,3.2 C13,3.1 12.5,3 12,3 Z</StreamGeometry>
+      <StreamGeometry x:Key="IconSpark">M12,2 L14.5,9.5 L22,12 L14.5,14.5 L12,22 L9.5,14.5 L2,12 L9.5,9.5 Z</StreamGeometry>
+      <StreamGeometry x:Key="IconCopy">M16,1 H4 C2.9,1 2,1.9 2,3 V17 H4 V3 H16 V1 Z M19,5 H8 C6.9,5 6,5.9 6,7 V21 C6,22.1 6.9,23 8,23 H19 C20.1,23 21,22.1 21,21 V7 C21,5.9 20.1,5 19,5 Z M19,21 H8 V7 H19 V21 Z</StreamGeometry>
     </ResourceDictionary>
   </Application.Resources>
 
   <Application.Styles>
     <FluentTheme />
+
+    <!-- Elevated Card Containers -->
+    <Style Selector="Border.card">
+      <Setter Property="Background" Value="{DynamicResource AppCardBg}" />
+      <Setter Property="BorderBrush" Value="{DynamicResource AppBorderBrush}" />
+      <Setter Property="BorderThickness" Value="1" />
+      <Setter Property="CornerRadius" Value="12" />
+      <Setter Property="Padding" Value="18" />
+      <Setter Property="BoxShadow" Value="0 2 10 0 #18000000" />
+    </Style>
+
+    <Style Selector="Border.kpi-card">
+      <Setter Property="Background" Value="{DynamicResource AppCardBg}" />
+      <Setter Property="BorderBrush" Value="{DynamicResource AppBorderBrush}" />
+      <Setter Property="BorderThickness" Value="1" />
+      <Setter Property="CornerRadius" Value="12" />
+      <Setter Property="Padding" Value="16" />
+      <Setter Property="BoxShadow" Value="0 2 8 0 #14000000" />
+    </Style>
+
+    <!-- Custom Styled ListBox (eliminates default gray Avalonia ListBox background) -->
+    <Style Selector="ListBox.capsule-list">
+      <Setter Property="Background" Value="Transparent" />
+      <Setter Property="BorderThickness" Value="0" />
+      <Setter Property="Padding" Value="0" />
+    </Style>
+
+    <Style Selector="ListBox.capsule-list > ListBoxItem">
+      <Setter Property="Background" Value="{DynamicResource AppCardBg}" />
+      <Setter Property="BorderBrush" Value="{DynamicResource AppBorderBrush}" />
+      <Setter Property="BorderThickness" Value="1" />
+      <Setter Property="CornerRadius" Value="8" />
+      <Setter Property="Padding" Value="12,10" />
+      <Setter Property="Margin" Value="0,0,0,8" />
+    </Style>
+
+    <Style Selector="ListBox.capsule-list > ListBoxItem:pointerover /template/ ContentPresenter">
+      <Setter Property="Background" Value="{DynamicResource AppCardHoverBg}" />
+    </Style>
+
+    <Style Selector="ListBox.capsule-list > ListBoxItem:selected /template/ ContentPresenter">
+      <Setter Property="Background" Value="{DynamicResource AppAccentSubtleBg}" />
+    </Style>
+
+    <Style Selector="ListBox.capsule-list > ListBoxItem:selected">
+      <Setter Property="BorderBrush" Value="{DynamicResource AppAccentBrush}" />
+      <Setter Property="BorderThickness" Value="1.5" />
+    </Style>
+
+    <!-- Sidebar Navigation Buttons -->
     <Style Selector="Button.nav-btn">
       <Setter Property="Background" Value="Transparent" />
       <Setter Property="Foreground" Value="{DynamicResource AppTextPrimary}" />
       <Setter Property="HorizontalAlignment" Value="Stretch" />
       <Setter Property="HorizontalContentAlignment" Value="Left" />
       <Setter Property="Padding" Value="12,10" />
-      <Setter Property="CornerRadius" Value="6" />
+      <Setter Property="CornerRadius" Value="8" />
+      <Setter Property="BorderThickness" Value="0" />
     </Style>
+
+    <Style Selector="Button.nav-btn:pointerover /template/ ContentPresenter">
+      <Setter Property="Background" Value="{DynamicResource AppCardHoverBg}" />
+    </Style>
+
     <Style Selector="Button.nav-btn.active">
       <Setter Property="Background" Value="{DynamicResource AppAccentSubtleBg}" />
       <Setter Property="Foreground" Value="{DynamicResource AppAccentBrush}" />
+      <Setter Property="FontWeight" Value="SemiBold" />
+    </Style>
+
+    <!-- Semantic Action Buttons -->
+    <Style Selector="Button.primary">
+      <Setter Property="Background" Value="{DynamicResource AppAccentBrush}" />
+      <Setter Property="Foreground" Value="{DynamicResource AppAccentForeground}" />
+      <Setter Property="FontWeight" Value="SemiBold" />
+      <Setter Property="CornerRadius" Value="8" />
+      <Setter Property="Padding" Value="14,8" />
+      <Setter Property="BorderThickness" Value="0" />
+    </Style>
+
+    <Style Selector="Button.primary:pointerover /template/ ContentPresenter">
+      <Setter Property="Background" Value="{DynamicResource AppAccentHoverBrush}" />
+      <Setter Property="Foreground" Value="{DynamicResource AppAccentForeground}" />
+    </Style>
+
+    <Style Selector="Button.secondary">
+      <Setter Property="Background" Value="{DynamicResource AppCardBg}" />
+      <Setter Property="Foreground" Value="{DynamicResource AppTextPrimary}" />
+      <Setter Property="BorderBrush" Value="{DynamicResource AppBorderBrush}" />
+      <Setter Property="BorderThickness" Value="1" />
+      <Setter Property="CornerRadius" Value="8" />
+      <Setter Property="Padding" Value="12,8" />
+    </Style>
+
+    <Style Selector="Button.secondary:pointerover /template/ ContentPresenter">
+      <Setter Property="Background" Value="{DynamicResource AppCardHoverBg}" />
+    </Style>
+
+    <Style Selector="Button.danger">
+      <Setter Property="Background" Value="{DynamicResource AppDangerBg}" />
+      <Setter Property="Foreground" Value="{DynamicResource AppDangerFg}" />
+      <Setter Property="BorderBrush" Value="{DynamicResource AppDangerFg}" />
+      <Setter Property="BorderThickness" Value="1" />
+      <Setter Property="CornerRadius" Value="8" />
+      <Setter Property="Padding" Value="12,8" />
+    </Style>
+
+    <Style Selector="Button.pill">
+      <Setter Property="Background" Value="{DynamicResource AppSubtleBg}" />
+      <Setter Property="Foreground" Value="{DynamicResource AppTextMuted}" />
+      <Setter Property="BorderBrush" Value="{DynamicResource AppBorderBrush}" />
+      <Setter Property="BorderThickness" Value="1" />
+      <Setter Property="CornerRadius" Value="14" />
+      <Setter Property="Padding" Value="12,5" />
+      <Setter Property="FontSize" Value="12" />
+    </Style>
+
+    <Style Selector="Button.pill.active">
+      <Setter Property="Background" Value="{DynamicResource AppAccentSubtleBg}" />
+      <Setter Property="Foreground" Value="{DynamicResource AppAccentBrush}" />
+      <Setter Property="BorderBrush" Value="{DynamicResource AppAccentBrush}" />
       <Setter Property="FontWeight" Value="SemiBold" />
     </Style>
   </Application.Styles>
