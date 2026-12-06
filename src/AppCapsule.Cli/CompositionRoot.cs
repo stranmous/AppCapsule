@@ -7,7 +7,10 @@ using AppCapsule.Core.Engine;
 using AppCapsule.Core.Hooks;
 using AppCapsule.Core.Sources;
 using AppCapsule.Core.Vault;
+using AppCapsule.Core.Vault.Archive;
 using AppCapsule.Windows;
+using AppCapsule.Windows.Rescue;
+using AppCapsule.Windows.Security;
 using Microsoft.Data.Sqlite;
 using Spectre.Console;
 using YamlDotNet.Core;
@@ -28,7 +31,11 @@ public sealed class CompositionRoot
         TextWriter? stdOut = null,
         TextWriter? stdErr = null,
         IAnsiConsole? ansiConsole = null,
-        IReadOnlyDictionary<string, ICustomAdapterHook>? hooks = null)
+        IReadOnlyDictionary<string, ICustomAdapterHook>? hooks = null,
+        IVaultBlobProtector? blobProtector = null,
+        TextReader? stdIn = null,
+        IOfflineFileSystem? offlineFileSystem = null,
+        Func<IOfflineFileSystem, IOfflineRegistryHiveReader>? offlineHiveReaderFactory = null)
     {
         VaultPaths = string.IsNullOrWhiteSpace(vaultRoot)
             ? VaultPaths.Default()
@@ -41,25 +48,34 @@ public sealed class CompositionRoot
 
         StdOut = stdOut ?? System.Console.Out;
         StdErr = stdErr ?? System.Console.Error;
+        StdIn = stdIn ?? System.Console.In;
         Console = ansiConsole ?? CreateAnsiConsole(StdOut, isStdOut: true);
         ErrorConsole = CreateAnsiConsole(StdErr, isStdOut: false);
 
         Hooks = hooks ?? WindowsHookRegistry.CreateDefault();
+        BlobProtector = blobProtector ?? new WindowsDpapiBlobProtector();
+        OfflineFileSystem = offlineFileSystem;
+        OfflineHiveReaderFactory = offlineHiveReaderFactory;
         CaptureSource = captureSource ?? new LiveWindowsSource(TargetUser);
         RestoreTarget = restoreTarget ?? new WindowsRestoreTarget(TargetUser);
 
         Repository = new VaultRepository(VaultPaths);
         BlobStore = new BlobStore(VaultPaths);
         AdapterLoader = new AdapterLoader();
-        CaptureOrchestrator = new CaptureOrchestrator(Repository, BlobStore, Hooks);
-        RestorePlanner = new RestorePlanner(Repository, BlobStore, Hooks, restoreTarget: RestoreTarget);
+        CaptureOrchestrator = new CaptureOrchestrator(Repository, BlobStore, Hooks, blobProtector: BlobProtector);
+        RestorePlanner = new RestorePlanner(Repository, BlobStore, Hooks, restoreTarget: RestoreTarget, blobProtector: BlobProtector);
         RestoreCoordinator = new RestoreTransactionCoordinator(
             VaultPaths,
             Repository,
             BlobStore,
             CaptureSource,
-            RestoreTarget);
+            RestoreTarget,
+            BlobProtector);
         DiffEngine = new SemanticDiffEngine();
+        ArchiveService = new CapsuleArchiveService();
+        GitDirExporter = new GitDirExporter();
+        GarbageCollector = new VaultGarbageCollector(VaultPaths, BlobStore);
+        RescueReportGenerator = new RescueReportGenerator();
     }
 
     public VaultPaths VaultPaths { get; }
@@ -87,6 +103,22 @@ public sealed class CompositionRoot
     public RestoreTransactionCoordinator RestoreCoordinator { get; }
 
     public SemanticDiffEngine DiffEngine { get; }
+
+    public IVaultBlobProtector BlobProtector { get; }
+
+    public CapsuleArchiveService ArchiveService { get; }
+
+    public GitDirExporter GitDirExporter { get; }
+
+    public VaultGarbageCollector GarbageCollector { get; }
+
+    public RescueReportGenerator RescueReportGenerator { get; }
+
+    public IOfflineFileSystem? OfflineFileSystem { get; }
+
+    public Func<IOfflineFileSystem, IOfflineRegistryHiveReader>? OfflineHiveReaderFactory { get; }
+
+    public TextReader StdIn { get; }
 
     public TextWriter StdOut { get; }
 
@@ -217,8 +249,16 @@ public sealed class CompositionRoot
             WriteError(root, fallbackErrorWriter, ex.Message);
             return ExitCodes.ElevationRequired;
         }
+        catch (OfflineAccessDeniedException ex)
+        {
+            WriteError(root, fallbackErrorWriter, ex.Message);
+            return ExitCodes.ElevationRequired;
+        }
         catch (Exception ex) when (
-            ex is DirectoryNotFoundException
+            ex is CapsuleArchiveSecurityException
+                or GitDirExportSecurityException
+                or System.Security.Cryptography.CryptographicException
+                or DirectoryNotFoundException
                 or InvalidDataException
                 or YamlException
                 or JsonException

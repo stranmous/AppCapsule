@@ -5,6 +5,7 @@ using AppCapsule.Core.Paths;
 using AppCapsule.Core.Primitives;
 using AppCapsule.Core.Sources;
 using AppCapsule.Core.Vault;
+using AppCapsule.Core.Vault.Archive;
 
 namespace AppCapsule.Core.Engine;
 
@@ -21,6 +22,7 @@ public sealed class RestoreTransactionCoordinator
     private readonly BlobStore _blobStore;
     private readonly ICaptureSource _targetSource;
     private readonly IRestoreTarget _restoreTarget;
+    private readonly IVaultBlobProtector? _blobProtector;
     private readonly TxJournal _journalStore;
 
     public RestoreTransactionCoordinator(
@@ -28,7 +30,8 @@ public sealed class RestoreTransactionCoordinator
         VaultRepository repository,
         BlobStore blobStore,
         ICaptureSource targetSource,
-        IRestoreTarget restoreTarget)
+        IRestoreTarget restoreTarget,
+        IVaultBlobProtector? blobProtector = null)
     {
         ArgumentNullException.ThrowIfNull(paths);
         ArgumentNullException.ThrowIfNull(repository);
@@ -41,6 +44,7 @@ public sealed class RestoreTransactionCoordinator
         _blobStore = blobStore;
         _targetSource = targetSource;
         _restoreTarget = restoreTarget;
+        _blobProtector = blobProtector;
         _journalStore = new TxJournal(paths);
     }
 
@@ -368,7 +372,19 @@ public sealed class RestoreTransactionCoordinator
         foreach (var sha in shasToVerify)
         {
             ct.ThrowIfCancellationRequested();
-            if (!await _blobStore.VerifyIntegrityAsync(sha, ct).ConfigureAwait(false))
+            var blobMeta = await _repository.GetBlobMetadataAsync(sha, ct).ConfigureAwait(false);
+            bool valid;
+            if (blobMeta is { IsDpapiProtected: true })
+            {
+                valid = _blobProtector is not null &&
+                        await _blobStore.VerifyProtectedIntegrityAsync(sha, _blobProtector, ct).ConfigureAwait(false);
+            }
+            else
+            {
+                valid = await _blobStore.VerifyIntegrityAsync(sha, ct).ConfigureAwait(false);
+            }
+
+            if (!valid)
             {
                 errors.Add($"Source vault blob '{sha}' is missing or failed SHA-256 integrity verification.");
             }

@@ -4,6 +4,7 @@ using AppCapsule.Core.Diff;
 using AppCapsule.Core.Engine;
 using AppCapsule.Core.Primitives;
 using AppCapsule.Core.Vault;
+using AppCapsule.Core.Vault.Archive;
 using Spectre.Console;
 
 namespace AppCapsule.Cli.Rendering;
@@ -580,6 +581,73 @@ internal static class ConsoleRenderers
             $"Missing: [red]{report.MissingOnTargetCount}[/] | " +
             $"Added: [cyan]{report.AddedOnTargetCount}[/] | " +
             $"Drifted total: [bold]{report.DriftedCount}[/]");
+    }
+
+    public static void RenderCapsuleExportResult(IAnsiConsole console, CapsuleExportResult result)
+    {
+        var securityLabel = result.IsEncrypted
+            ? $"[green]Encrypted ({Markup.Escape(result.CipherSuite?.ToString() ?? "APPCAP01")})[/]"
+            : "Unencrypted (ZIP)";
+
+        console.MarkupLine(
+            $"[green]Exported .capsule[/] [bold]{Markup.Escape(result.OutputPath)}[/] " +
+            $"(Snapshot: {Markup.Escape(result.SnapshotId)}, Mode: {securityLabel})");
+        console.MarkupLine(
+            $"Entries: [bold]{result.EntryCount}[/] | " +
+            $"Private Keys: [bold]{result.IncludedPrivateKeyCount}[/] | " +
+            $"Archive Size: [bold]{Markup.Escape(FormatByteCount(result.ArchiveSizeBytes))}[/] | " +
+            $"winget: {(result.HasWingetConfig ? "Yes" : "No")} | dev-tools: {(result.HasDevToolsInventory ? "Yes" : "No")}");
+    }
+
+    public static void RenderGitDirExportResult(IAnsiConsole console, GitDirExportResult result)
+    {
+        console.MarkupLine(
+            $"[green]Exported git-dir[/] [bold]{Markup.Escape(result.OutputDirectory)}[/] " +
+            $"(Snapshot: {Markup.Escape(result.SnapshotId)})");
+        console.MarkupLine(
+            $"Entries: [bold]{result.ExportedEntryCount}[/] | Files Written: [bold]{result.ExportedRelativePaths.Count}[/] | " +
+            $"winget: {(result.HasWingetConfig ? "Yes" : "No")} | dev-tools: {(result.HasDevToolsInventory ? "Yes" : "No")}");
+
+        if (result.SkippedRescueAdapterIds.Count > 0)
+        {
+            RenderBulletSection(console, "Excluded Rescue-Only Adapters", result.SkippedRescueAdapterIds, "yellow");
+        }
+
+        if (result.UnresolvedVolumeTokens.Count > 0)
+        {
+            RenderBulletSection(console, "Referenced Volume Tokens", result.UnresolvedVolumeTokens, "cyan");
+        }
+    }
+
+    public static void RenderGcResult(IAnsiConsole console, VaultGcResult result)
+    {
+        var prefix = result.WasDryRun ? "[yellow]GC Dry-Run Preview[/]" : "[green]GC Complete[/]";
+        console.MarkupLine(prefix);
+        console.MarkupLine(
+            $"Retained snapshots: [bold]{result.RetainedSnapshotIds.Count}[/] | " +
+            $"Pruned snapshots: [bold]{result.PrunedSnapshotIds.Count}[/] | " +
+            $"Orphaned blobs: [bold]{result.OrphanedBlobSha256s.Count}[/] | " +
+            $"Unindexed blob files: [bold]{result.SweptUnindexedBlobFiles.Count}[/] | " +
+            $"Reclaimed: [green]{Markup.Escape(FormatByteCount(result.ReclaimedCompressedBytes))}[/]");
+
+        RenderBulletSection(console, "Pruned Snapshot IDs", result.PrunedSnapshotIds, "yellow");
+    }
+
+    public static void RenderRescueReportOutput(IAnsiConsole console, RescueReportOutput output)
+    {
+        console.MarkupLine($"[green]Rescue report written:[/]");
+        console.MarkupLine($"  HTML: [bold]{Markup.Escape(output.HtmlPath)}[/]");
+        console.MarkupLine($"  JSON: [bold]{Markup.Escape(output.JsonPath)}[/]");
+
+        if (output.Report.UnresolvedForeignVolumes.Count > 0)
+        {
+            RenderBulletSection(console, "Unresolved Foreign Volumes", output.Report.UnresolvedForeignVolumes, "yellow");
+        }
+
+        if (output.Report.PostRestoreReauthChecklist.Count > 0)
+        {
+            RenderBulletSection(console, "Rescue Re-Auth Checklist", output.Report.PostRestoreReauthChecklist, "cyan");
+        }
     }
 
     internal static string FormatByteCount(long bytes)

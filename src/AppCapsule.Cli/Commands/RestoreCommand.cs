@@ -1,11 +1,12 @@
 using System.CommandLine;
 using AppCapsule.Cli.Rendering;
 using AppCapsule.Core.Engine;
+using AppCapsule.Core.Vault.Archive;
 
 namespace AppCapsule.Cli.Commands;
 
 /// <summary>
-/// Implements <c>capsule restore &lt;snap&gt; [--dry-run] [--apps a,b] [--preseed-missing] [--skip-elevated] [--map-volume K=V] [--close-apps] [--yes]</c>.
+/// Implements <c>capsule restore &lt;snap|file.capsule&gt; [--dry-run] [--apps a,b] [--preseed-missing] [--skip-elevated] [--map-volume K=V] [--close-apps] [--password-stdin | --keyfile &lt;p&gt;] [--yes]</c>.
 /// </summary>
 internal static class RestoreCommand
 {
@@ -16,7 +17,7 @@ internal static class RestoreCommand
     {
         var snapArg = new Argument<string>("snap")
         {
-            Description = "Snapshot ID to restore."
+            Description = "Snapshot ID in the vault or path to a .capsule archive file."
         };
         var dryRunOption = new Option<bool>("--dry-run")
         {
@@ -42,6 +43,14 @@ internal static class RestoreCommand
         {
             Description = "Request graceful WM_CLOSE shutdown for processes locking restore targets."
         };
+        var passwordStdinOption = new Option<bool>("--password-stdin")
+        {
+            Description = "Read decryption passphrase from standard input when restoring an encrypted .capsule file."
+        };
+        var keyfileOption = new Option<string?>("--keyfile")
+        {
+            Description = "Path to keyfile when restoring an encrypted .capsule file."
+        };
         var yesOption = new Option<bool>("--yes")
         {
             Description = "Confirm and apply the restore transaction."
@@ -56,6 +65,8 @@ internal static class RestoreCommand
             skipElevatedOption,
             mapVolumeOption,
             closeAppsOption,
+            passwordStdinOption,
+            keyfileOption,
             yesOption
         };
 
@@ -69,18 +80,84 @@ internal static class RestoreCommand
                     var rawSnap = parseResult.GetValue(snapArg);
                     if (string.IsNullOrWhiteSpace(rawSnap))
                     {
-                        throw new ArgumentException("Snapshot ID <snap> cannot be empty.");
+                        throw new ArgumentException("Snapshot ID or .capsule path <snap> cannot be empty.");
                     }
 
-                    var snapId = rawSnap.Trim();
+                    var snapOrArchive = rawSnap.Trim();
                     var volumeOverrides = ParseVolumeOverrides(parseResult.GetValue(mapVolumeOption));
+                    var passwordStdin = parseResult.GetValue(passwordStdinOption);
+                    var keyfile = parseResult.GetValue(keyfileOption);
+                    var keyfileSpecified = parseResult.GetResult(keyfileOption) is not null;
 
-                    if (!File.Exists(root.VaultPaths.CatalogDbPath))
+                    string snapId;
+                    if (File.Exists(snapOrArchive) ||
+                        snapOrArchive.EndsWith(".capsule", StringComparison.OrdinalIgnoreCase))
                     {
-                        throw new KeyNotFoundException($"Snapshot '{snapId}' was not found in vault '{root.VaultPaths.Root}'.");
+                        if (!File.Exists(snapOrArchive))
+                        {
+                            throw new FileNotFoundException($"Capsule archive '{snapOrArchive}' was not found.", snapOrArchive);
+                        }
+
+                        bool isEncrypted;
+                        await using (var peekStream = new FileStream(
+                            snapOrArchive,
+                            FileMode.Open,
+                            FileAccess.Read,
+                            FileShare.Read,
+                            4096,
+                            useAsync: true))
+                        {
+                            isEncrypted = await ArchiveEnvelopeCrypto.IsEncryptedStreamAsync(peekStream, token)
+                                .ConfigureAwait(false);
+                        }
+
+                        ArchiveCredentials? credentials = null;
+                        try
+                        {
+                            if (isEncrypted)
+                            {
+                                credentials = CredentialPromptHelper.ResolveCredentials(
+                                    root,
+                                    passwordStdin,
+                                    keyfile,
+                                    keyfileSpecified,
+                                    "Enter decryption passphrase for .capsule archive: ");
+                            }
+
+                            var (manifest, _) = await root.ArchiveService
+                                .ReadManifestAsync(snapOrArchive, credentials, token)
+                                .ConfigureAwait(false);
+
+                            await root.Repository.InitializeAsync(token).ConfigureAwait(false);
+                            snapId = manifest.Snapshot.SnapshotId;
+
+                            if (await root.Repository.GetSnapshotAsync(snapId, token).ConfigureAwait(false) is null)
+                            {
+                                _ = await root.ArchiveService.ImportToVaultAsync(
+                                    snapOrArchive,
+                                    root.Repository,
+                                    root.BlobStore,
+                                    credentials,
+                                    root.BlobProtector,
+                                    token).ConfigureAwait(false);
+                            }
+                        }
+                        finally
+                        {
+                            credentials?.Dispose();
+                        }
+                    }
+                    else
+                    {
+                        snapId = snapOrArchive;
+                        if (!File.Exists(root.VaultPaths.CatalogDbPath))
+                        {
+                            throw new KeyNotFoundException($"Snapshot '{snapId}' was not found in vault '{root.VaultPaths.Root}'.");
+                        }
+
+                        await root.Repository.InitializeAsync(token).ConfigureAwait(false);
                     }
 
-                    await root.Repository.InitializeAsync(token).ConfigureAwait(false);
                     var snapshotBundle = await root.Repository.GetSnapshotAsync(snapId, token).ConfigureAwait(false)
                         ?? throw new KeyNotFoundException($"Snapshot '{snapId}' was not found in vault '{root.VaultPaths.Root}'.");
 

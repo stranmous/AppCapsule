@@ -17,7 +17,7 @@ namespace AppCapsule.Windows.Hooks;
 /// Captures <c>~/.ssh/config</c>, <c>~/.ssh/known_hosts</c>, <c>*.pub</c> public keys, and a JSON manifest
 /// of private key filenames + SHA-256 public-key fingerprints without ever capturing raw private keys.
 /// </summary>
-public sealed class SshFingerprintHook : ICustomAdapterHook
+public sealed class SshFingerprintHook : IPrivateKeyAwareCustomHook
 {
     private const string ManifestLogicalPath = "metadata://system-ssh-safe/ssh-fingerprints.json";
 
@@ -32,6 +32,15 @@ public sealed class SshFingerprintHook : ICustomAdapterHook
         AdapterItem item,
         ICaptureSource source,
         TokenizationContext tokenization,
+        CancellationToken ct) =>
+        CaptureAsync(manifest, item, source, tokenization, includePrivateKeys: false, ct);
+
+    public Task<PrimitiveCaptureResult> CaptureAsync(
+        AdapterManifest manifest,
+        AdapterItem item,
+        ICaptureSource source,
+        TokenizationContext tokenization,
+        bool includePrivateKeys,
         CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(manifest);
@@ -198,7 +207,7 @@ public sealed class SshFingerprintHook : ICustomAdapterHook
             nonPublicFiles.Add((fullPath, rel, logicalPath));
         }
 
-        // Second pass: inspect private/other files for metadata fingerprints ONLY (never store raw bytes).
+        // Second pass: inspect private/other files for metadata fingerprints ONLY (unless includePrivateKeys opts in to DPAPI at-rest wrap).
         foreach (var (fullPath, rel, logicalPath) in nonPublicFiles)
         {
             ct.ThrowIfCancellationRequested();
@@ -215,21 +224,47 @@ public sealed class SshFingerprintHook : ICustomAdapterHook
                 continue;
             }
 
-            var scan = ScanSshBytes(rawBytes, logicalPath);
-            var isPrivateKey = scan.ContainsRawPrivateKey ||
-                               pubFingerprintsByBaseName.ContainsKey(rel) ||
-                               LooksLikePrivateKeyFilename(Path.GetFileName(fullPath));
-
-            if (!isPrivateKey)
+            try
             {
-                continue;
-            }
+                var scan = ScanSshBytes(rawBytes, logicalPath);
+                var isPrivateKey = scan.ContainsRawPrivateKey ||
+                                   pubFingerprintsByBaseName.ContainsKey(rel) ||
+                                   LooksLikePrivateKeyFilename(Path.GetFileName(fullPath));
 
-            pubFingerprintsByBaseName.TryGetValue(rel, out var publicFingerprint);
-            privateKeyEntries.Add(new SshPrivateKeyRecord(rel, publicFingerprint));
-            checklist.Add(publicFingerprint is not null
-                ? $"Restore SSH private key '{logicalPath}' (matching public fingerprint: {publicFingerprint}) from your password manager."
-                : $"Restore SSH private key '{logicalPath}' from your password manager.");
+                if (!isPrivateKey)
+                {
+                    continue;
+                }
+
+                pubFingerprintsByBaseName.TryGetValue(rel, out var publicFingerprint);
+                privateKeyEntries.Add(new SshPrivateKeyRecord(rel, publicFingerprint));
+
+                if (includePrivateKeys)
+                {
+                    payloads.Add(new CapturedPayload(
+                        item.Id,
+                        logicalPath,
+                        EntryKind.File,
+                        rawBytes,
+                        SemanticFormat.PlainText,
+                        ContainsSecretsScrubbed: false,
+                        RequiresDpapiProtection: true));
+                    rawBytes = []; // Ownership transferred to CaptureOrchestrator (which wraps via DPAPI & zeroes).
+                }
+                else
+                {
+                    checklist.Add(publicFingerprint is not null
+                        ? $"Restore SSH private key '{logicalPath}' (matching public fingerprint: {publicFingerprint}) from your password manager."
+                        : $"Restore SSH private key '{logicalPath}' from your password manager.");
+                }
+            }
+            finally
+            {
+                if (rawBytes.Length > 0)
+                {
+                    CryptographicOperations.ZeroMemory(rawBytes);
+                }
+            }
         }
 
         if (publicKeys.Count > 0 || privateKeyEntries.Count > 0)
@@ -281,6 +316,8 @@ public sealed class SshFingerprintHook : ICustomAdapterHook
         var warnings = new List<string>();
         var targetFolders = WindowsRegistryHelper.GetKnownFoldersMap(targetSource);
         var userProfile = targetSource.ResolveKnownFolder(KnownFolderToken.UserProfile);
+        var stagedTargetPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var metadataPayloads = new List<CapturedPayload>();
 
         foreach (var payload in payloads)
         {
@@ -288,24 +325,7 @@ public sealed class SshFingerprintHook : ICustomAdapterHook
 
             if (payload.EntryKind == EntryKind.Metadata)
             {
-                var doc = JsonSerializer.Deserialize(payload.ContentBytes, SshHookJsonContext.Default.SshFingerprintManifest);
-                if (doc is null || string.IsNullOrWhiteSpace(userProfile))
-                {
-                    continue;
-                }
-
-                foreach (var keyEntry in doc.PrivateKeys)
-                {
-                    var targetKeyPath = Path.Combine(userProfile, ".ssh", keyEntry.RelativePath.Replace('/', '\\'));
-                    if (!targetSource.FileExists(targetKeyPath))
-                    {
-                        missingPaths.Add(targetKeyPath);
-                        checklist.Add(keyEntry.PublicKeySha256 is not null
-                            ? $"Restore missing SSH private key '{targetKeyPath}' (expected public fingerprint: {keyEntry.PublicKeySha256})."
-                            : $"Restore missing SSH private key '{targetKeyPath}'.");
-                    }
-                }
-
+                metadataPayloads.Add(payload);
                 continue;
             }
 
@@ -328,33 +348,58 @@ public sealed class SshFingerprintHook : ICustomAdapterHook
             }
 
             var contentBytes = payload.ContentBytes;
-            var containsScrubSentinel = payload.ContainsSecretsScrubbed || ContainsScrubSentinel(contentBytes);
-            if (item.RewritePaths || containsScrubSentinel)
+            if (!payload.RequiresDpapiProtection)
             {
-                var text = Encoding.UTF8.GetString(contentBytes);
-                if (item.RewritePaths)
+                var containsScrubSentinel = payload.ContainsSecretsScrubbed || ContainsScrubSentinel(contentBytes);
+                if (item.RewritePaths || containsScrubSentinel)
                 {
-                    WindowsRegistryHelper.CollectUnresolvedVolumeAliases(text, volumeRoots, unresolvedVolumes);
-                    text = _volumeRemapper.DetokenizeText(
-                        text,
-                        targetFolders,
-                        volumeRoots,
-                        PathRepresentation.AutoDetect);
-                }
+                    var text = Encoding.UTF8.GetString(contentBytes);
+                    if (item.RewritePaths)
+                    {
+                        WindowsRegistryHelper.CollectUnresolvedVolumeAliases(text, volumeRoots, unresolvedVolumes);
+                        text = _volumeRemapper.DetokenizeText(
+                            text,
+                            targetFolders,
+                            volumeRoots,
+                            PathRepresentation.AutoDetect);
+                    }
 
-                if (text.Contains(SecretScanner.ScrubSentinel, StringComparison.Ordinal))
-                {
-                    text = StripScrubbedLines(text);
-                }
+                    if (text.Contains(SecretScanner.ScrubSentinel, StringComparison.Ordinal))
+                    {
+                        text = StripScrubbedLines(text);
+                    }
 
-                contentBytes = Encoding.UTF8.GetBytes(text);
+                    contentBytes = Encoding.UTF8.GetBytes(text);
+                }
             }
 
+            stagedTargetPaths.Add(targetPath);
             fileWrites.Add(new StagedFileWrite(
                 targetPath,
                 contentBytes,
                 payload.LogicalPath,
                 item.EffectiveRestoreMode));
+        }
+
+        foreach (var metaPayload in metadataPayloads)
+        {
+            var doc = JsonSerializer.Deserialize(metaPayload.ContentBytes, SshHookJsonContext.Default.SshFingerprintManifest);
+            if (doc is null || string.IsNullOrWhiteSpace(userProfile))
+            {
+                continue;
+            }
+
+            foreach (var keyEntry in doc.PrivateKeys)
+            {
+                var targetKeyPath = Path.Combine(userProfile, ".ssh", keyEntry.RelativePath.Replace('/', '\\'));
+                if (!stagedTargetPaths.Contains(targetKeyPath) && !targetSource.FileExists(targetKeyPath))
+                {
+                    missingPaths.Add(targetKeyPath);
+                    checklist.Add(keyEntry.PublicKeySha256 is not null
+                        ? $"Restore missing SSH private key '{targetKeyPath}' (expected public fingerprint: {keyEntry.PublicKeySha256})."
+                        : $"Restore missing SSH private key '{targetKeyPath}'.");
+                }
+            }
         }
 
         return Task.FromResult(new RestoreStageResult

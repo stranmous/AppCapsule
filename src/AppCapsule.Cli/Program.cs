@@ -65,6 +65,9 @@ public static class Program
         rootCommand.Add(RestoreCommand.Create(vaultOption, targetUserOption, CreateRoot));
         rootCommand.Add(UndoCommand.Create(vaultOption, targetUserOption, CreateRoot));
         rootCommand.Add(DriftCommand.Create(vaultOption, targetUserOption, CreateRoot));
+        rootCommand.Add(ExportCommand.Create(vaultOption, targetUserOption, CreateRoot));
+        rootCommand.Add(GcCommand.Create(vaultOption, targetUserOption, CreateRoot));
+        rootCommand.Add(RescueCommand.Create(vaultOption, targetUserOption, CreateRoot));
 
         return rootCommand;
     }

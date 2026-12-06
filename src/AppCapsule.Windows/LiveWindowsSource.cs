@@ -18,6 +18,7 @@ using Microsoft.Extensions.FileSystemGlobbing;
 using Microsoft.Win32;
 using CoreRegistryValueKind = AppCapsule.Core.Sources.RegistryValueKind;
 using NativeRegistryValueKind = Microsoft.Win32.RegistryValueKind;
+using Win32Registry = Microsoft.Win32.Registry;
 
 [assembly: InternalsVisibleTo("AppCapsule.Windows.Tests")]
 
@@ -740,7 +741,7 @@ public sealed class LiveWindowsSource : ICaptureSource
         {
             if (!_isTargetDifferentUser)
             {
-                using var repoKey = Registry.CurrentUser.OpenSubKey(hkcuRepoSubKey, writable: false);
+                using var repoKey = Win32Registry.CurrentUser.OpenSubKey(hkcuRepoSubKey, writable: false);
                 return FindMatchingMsixPackageVersion(repoKey, pkgNamePrefix, pkgPublisherSuffix);
             }
 
@@ -986,7 +987,7 @@ public sealed class LiveWindowsSource : ICaptureSource
     {
         try
         {
-            using var cv = Registry.LocalMachine.OpenSubKey(@"SOFTWARE\Microsoft\Windows NT\CurrentVersion", writable: false);
+            using var cv = Win32Registry.LocalMachine.OpenSubKey(@"SOFTWARE\Microsoft\Windows NT\CurrentVersion", writable: false);
             if (cv is not null)
             {
                 var major = cv.GetValue("CurrentMajorVersionNumber");
@@ -1014,7 +1015,7 @@ public sealed class LiveWindowsSource : ICaptureSource
     {
         try
         {
-            using var key = Registry.LocalMachine.OpenSubKey(@"SOFTWARE\Microsoft\Cryptography", writable: false);
+            using var key = Win32Registry.LocalMachine.OpenSubKey(@"SOFTWARE\Microsoft\Cryptography", writable: false);
             return key?.GetValue("MachineGuid") as string;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Security.SecurityException)
@@ -1310,7 +1311,7 @@ internal static partial class WindowsRegistryHelper
     {
         try
         {
-            using var profileList = Registry.LocalMachine.OpenSubKey(
+            using var profileList = Win32Registry.LocalMachine.OpenSubKey(
                 @"SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList",
                 writable: false);
             if (profileList is not null)

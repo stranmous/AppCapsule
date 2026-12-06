@@ -6,6 +6,7 @@ using AppCapsule.Core.Sources;
 using Microsoft.Win32;
 using Microsoft.Win32.SafeHandles;
 using CoreRegistryValueKind = AppCapsule.Core.Sources.RegistryValueKind;
+using Win32Registry = Microsoft.Win32.Registry;
 
 namespace AppCapsule.Windows.Tests;
 
@@ -23,7 +24,7 @@ public sealed class LiveRegistryRoundTripTests : IDisposable
 
     public void Dispose()
     {
-        Registry.CurrentUser.DeleteSubKeyTree(_testSubKeyPath, throwOnMissingSubKey: false);
+        Win32Registry.CurrentUser.DeleteSubKeyTree(_testSubKeyPath, throwOnMissingSubKey: false);
         if (Directory.Exists(_tempRoot))
         {
             Directory.Delete(_tempRoot, recursive: true);
@@ -42,7 +43,7 @@ public sealed class LiveRegistryRoundTripTests : IDisposable
         const uint highDword = 0x80000042u;
         const ulong highQword = 0xF000000000001234UL;
 
-        using (var root = Registry.CurrentUser.CreateSubKey(_testSubKeyPath, writable: true))
+        using (var root = Win32Registry.CurrentUser.CreateSubKey(_testSubKeyPath, writable: true))
         {
             root.SetValue("", "DefaultRootValue", Microsoft.Win32.RegistryValueKind.String);
             root.SetValue("StringVal", "Hello Windows", Microsoft.Win32.RegistryValueKind.String);
@@ -74,13 +75,13 @@ public sealed class LiveRegistryRoundTripTests : IDisposable
         Assert.Contains(leafEntries, e => e.Name == "Flag" && e.Kind == CoreRegistryValueKind.DWord && e.ValueData == "1");
 
         // Delete original tree, then restore cleanly into an empty target.
-        Registry.CurrentUser.DeleteSubKeyTree(_testSubKeyPath, throwOnMissingSubKey: false);
+        Win32Registry.CurrentUser.DeleteSubKeyTree(_testSubKeyPath, throwOnMissingSubKey: false);
         Assert.Null(source.ReadRegistrySubtree(RegistryRoot.Hkcu, _testSubKeyPath));
 
         await target.ApplyRegistryTreeAsync(RegistryRoot.Hkcu, _testSubKeyPath, captured, RestoreMode.Replace, ct);
 
         // Verify raw Win32 registry types & unexpanded REG_EXPAND_SZ match exactly.
-        using (var restoredRoot = Registry.CurrentUser.OpenSubKey(_testSubKeyPath, writable: false))
+        using (var restoredRoot = Win32Registry.CurrentUser.OpenSubKey(_testSubKeyPath, writable: false))
         {
             Assert.NotNull(restoredRoot);
             Assert.Equal("DefaultRootValue", restoredRoot.GetValue(""));
@@ -93,27 +94,27 @@ public sealed class LiveRegistryRoundTripTests : IDisposable
         }
 
         // Verify Merge preserves sibling values/subkeys while Replace overwrites them.
-        using (var root = Registry.CurrentUser.OpenSubKey(_testSubKeyPath, writable: true)!)
+        using (var root = Win32Registry.CurrentUser.OpenSubKey(_testSubKeyPath, writable: true)!)
         {
             root.SetValue("SiblingOnly", "KeepMe", Microsoft.Win32.RegistryValueKind.String);
             root.SetValue("StringVal", "ModifiedBeforeMerge", Microsoft.Win32.RegistryValueKind.String);
         }
 
         await target.ApplyRegistryTreeAsync(RegistryRoot.Hkcu, _testSubKeyPath, captured, RestoreMode.Merge, ct);
-        using (var afterMerge = Registry.CurrentUser.OpenSubKey(_testSubKeyPath, writable: false)!)
+        using (var afterMerge = Win32Registry.CurrentUser.OpenSubKey(_testSubKeyPath, writable: false)!)
         {
             Assert.Equal("KeepMe", afterMerge.GetValue("SiblingOnly"));
             Assert.Equal("Hello Windows", afterMerge.GetValue("StringVal"));
         }
 
         await target.ApplyRegistryTreeAsync(RegistryRoot.Hkcu, _testSubKeyPath, captured, RestoreMode.Replace, ct);
-        using (var afterReplace = Registry.CurrentUser.OpenSubKey(_testSubKeyPath, writable: false)!)
+        using (var afterReplace = Win32Registry.CurrentUser.OpenSubKey(_testSubKeyPath, writable: false)!)
         {
             Assert.Null(afterReplace.GetValue("SiblingOnly"));
         }
 
         // Verify RestoreRegistryFromSnapshotAsync restores previousTree cleanly (removing added values/subkeys).
-        using (var mutateRoot = Registry.CurrentUser.OpenSubKey(_testSubKeyPath, writable: true)!)
+        using (var mutateRoot = Win32Registry.CurrentUser.OpenSubKey(_testSubKeyPath, writable: true)!)
         {
             mutateRoot.SetValue("StringVal", "MutatedBeforeUndo", Microsoft.Win32.RegistryValueKind.String);
             mutateRoot.SetValue("ExtraValue", "ShouldBeRemoved", Microsoft.Win32.RegistryValueKind.String);
@@ -122,7 +123,7 @@ public sealed class LiveRegistryRoundTripTests : IDisposable
         }
 
         await target.RestoreRegistryFromSnapshotAsync(RegistryRoot.Hkcu, _testSubKeyPath, captured, ct);
-        using (var afterUndo = Registry.CurrentUser.OpenSubKey(_testSubKeyPath, writable: false)!)
+        using (var afterUndo = Win32Registry.CurrentUser.OpenSubKey(_testSubKeyPath, writable: false)!)
         {
             Assert.Equal("Hello Windows", afterUndo.GetValue("StringVal"));
             Assert.Null(afterUndo.GetValue("ExtraValue"));
@@ -284,12 +285,12 @@ public sealed class LiveRegistryRoundTripTests : IDisposable
 
         try
         {
-            using (var cuTestKey = Registry.CurrentUser.CreateSubKey(_testSubKeyPath, writable: true))
+            using (var cuTestKey = Win32Registry.CurrentUser.CreateSubKey(_testSubKeyPath, writable: true))
             {
                 cuTestKey.SetValue("Origin", "CurrentUserHive", Microsoft.Win32.RegistryValueKind.String);
             }
 
-            using (var cuUninstallKey = Registry.CurrentUser.CreateSubKey(uninstallSubKeyPath, writable: true))
+            using (var cuUninstallKey = Win32Registry.CurrentUser.CreateSubKey(uninstallSubKeyPath, writable: true))
             {
                 cuUninstallKey.SetValue("DisplayName", uninstallTestKeyName, Microsoft.Win32.RegistryValueKind.String);
                 cuUninstallKey.SetValue("DisplayVersion", "1.0.0-cu", Microsoft.Win32.RegistryValueKind.String);
@@ -390,7 +391,7 @@ public sealed class LiveRegistryRoundTripTests : IDisposable
         }
         finally
         {
-            Registry.CurrentUser.DeleteSubKeyTree(uninstallSubKeyPath, throwOnMissingSubKey: false);
+            Win32Registry.CurrentUser.DeleteSubKeyTree(uninstallSubKeyPath, throwOnMissingSubKey: false);
         }
     }
 
@@ -464,7 +465,7 @@ public sealed class LiveRegistryRoundTripTests : IDisposable
                 [""] = [new RegistryValueEntry("Sentinel", CoreRegistryValueKind.String, "WrittenViaHkeyUsers")]
             });
 
-        using (var cuKey = Registry.CurrentUser.CreateSubKey(_testSubKeyPath, writable: true))
+        using (var cuKey = Win32Registry.CurrentUser.CreateSubKey(_testSubKeyPath, writable: true))
         {
             cuKey.SetValue("Sentinel", "CurrentUserIntact", Microsoft.Win32.RegistryValueKind.String);
         }
@@ -480,7 +481,7 @@ public sealed class LiveRegistryRoundTripTests : IDisposable
         await Assert.ThrowsAsync<InvalidOperationException>(() =>
             missingUserTarget.RestoreRegistryFromSnapshotAsync(RegistryRoot.Hkcu, _testSubKeyPath, previousTree: null, ct));
 
-        using (var verifyCu = Registry.CurrentUser.OpenSubKey(_testSubKeyPath, writable: false))
+        using (var verifyCu = Win32Registry.CurrentUser.OpenSubKey(_testSubKeyPath, writable: false))
         {
             Assert.NotNull(verifyCu);
             Assert.Equal("CurrentUserIntact", verifyCu.GetValue("Sentinel"));
@@ -493,7 +494,7 @@ public sealed class LiveRegistryRoundTripTests : IDisposable
         await Assert.ThrowsAsync<InvalidOperationException>(() =>
             unloadedSidTarget.RestoreRegistryFromSnapshotAsync(RegistryRoot.Hkcu, _testSubKeyPath, previousTree: null, ct));
 
-        using (var verifyCuAfterUnloaded = Registry.CurrentUser.OpenSubKey(_testSubKeyPath, writable: false))
+        using (var verifyCuAfterUnloaded = Win32Registry.CurrentUser.OpenSubKey(_testSubKeyPath, writable: false))
         {
             Assert.NotNull(verifyCuAfterUnloaded);
             Assert.Equal("CurrentUserIntact", verifyCuAfterUnloaded.GetValue("Sentinel"));
@@ -511,14 +512,14 @@ public sealed class LiveRegistryRoundTripTests : IDisposable
         }
 
         await mappedTarget.RestoreRegistryFromSnapshotAsync(RegistryRoot.Hkcu, _testSubKeyPath, sentinelTree, ct);
-        using (var restoredCu = Registry.CurrentUser.OpenSubKey(_testSubKeyPath, writable: false))
+        using (var restoredCu = Win32Registry.CurrentUser.OpenSubKey(_testSubKeyPath, writable: false))
         {
             Assert.NotNull(restoredCu);
             Assert.Equal("CurrentUserIntact", restoredCu.GetValue("Sentinel"));
         }
 
         await mappedTarget.RestoreRegistryFromSnapshotAsync(RegistryRoot.Hkcu, _testSubKeyPath, previousTree: null, ct);
-        Assert.Null(Registry.CurrentUser.OpenSubKey(_testSubKeyPath, writable: false));
+        Assert.Null(Win32Registry.CurrentUser.OpenSubKey(_testSubKeyPath, writable: false));
     }
 
     private static class NativeRegistryHelper
