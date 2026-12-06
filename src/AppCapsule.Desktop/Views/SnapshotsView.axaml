@@ -88,7 +88,7 @@
         </WrapPanel>
         <StackPanel Orientation="Horizontal" Spacing="10" IsVisible="{Binding IsCapsuleExportFormat}">
           <CheckBox Content="Encrypt (.capsule APPCAP01)" IsChecked="{Binding ExportEncrypt}" VerticalAlignment="Center" />
-          <TextBox PlaceholderText="Passphrase (required when encrypted)" Text="{Binding ExportPassphrase}" PasswordChar="*" Width="260" IsEnabled="{Binding ExportEncrypt}" />
+          <TextBox PlaceholderText="Passphrase (required when encrypted)" Text="{Binding ExportPassphrase}" PasswordChar="*" Width="300" IsEnabled="{Binding ExportEncrypt}" />
         </StackPanel>
       </StackPanel>
     </Border>

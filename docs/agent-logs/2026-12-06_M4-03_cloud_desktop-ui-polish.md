@@ -74,7 +74,7 @@
 
 ### Reviewer Sign-off
 
-- **Reviewer (`antigravity` | `cloud` | `user`):** `Pending`
-- **Review Date (UTC):** `Pending`
-- **Verification on Target Host:** `Pending`
-- **Sign-off Notes:** `Pending local Windows dotnet test AppCapsule.slnx & visual theme inspection before merge to main`
+- **Reviewer (`antigravity` | `cloud` | `user`):** `antigravity`
+- **Review Date (UTC):** `2026-12-06T15:36:00Z`
+- **Verification on Target Host:** `Passed` — Wired `IDesktopScheduleBridge` onto `WindowsDesktopPlatformBridge` + added `ResolveVaultPaths` (`--vault`) in `App.axaml.cs` + widened `SnapshotsView.axaml` passphrase `TextBox` (`Width="300"`), ran `dotnet build AppCapsule.slnx --no-restore` (`0W/0E`), `dotnet test AppCapsule.slnx --no-build` (`229/229` passed), Core AOT (`0W/0E`), and live visual inspection via `cua-driver` across all 6 views + Dark/Light themes.
+- **Sign-off Notes:** `Clean MVVM polish, non-breaking IDesktopScheduleBridge seam, and crisp Dark/Light rendering across all 6 views. Approved and merged to main.`

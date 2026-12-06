@@ -1,5 +1,6 @@
 using System.Buffers.Binary;
 using System.IO.Compression;
+using AppCapsule.Core.Vault;
 using AppCapsule.Desktop.Services;
 using AppCapsule.Desktop.ViewModels;
 using AppCapsule.Desktop.Views;
@@ -27,12 +28,13 @@ public sealed partial class App : Application
     {
         if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
         {
+            var vaultPaths = ResolveVaultPaths(desktop.Args);
 #if APPCAPSULE_WINDOWS
-            IDesktopPlatformBridge platformBridge = new WindowsDesktopPlatformBridge();
+            IDesktopPlatformBridge platformBridge = new WindowsDesktopPlatformBridge(vaultPaths: vaultPaths);
 #else
             IDesktopPlatformBridge platformBridge = new CrossPlatformDesktopBridge();
 #endif
-            IDesktopVaultService vaultService = new DefaultDesktopVaultService(platformBridge: platformBridge);
+            IDesktopVaultService vaultService = new DefaultDesktopVaultService(vaultPaths: vaultPaths, platformBridge: platformBridge);
             var mainVm = new MainWindowViewModel(vaultService, platformBridge);
 
             desktop.MainWindow = new MainWindow
@@ -46,6 +48,35 @@ public sealed partial class App : Application
         }
 
         base.OnFrameworkInitializationCompleted();
+    }
+
+    private static VaultPaths? ResolveVaultPaths(string[]? args)
+    {
+        if (args is null || args.Length == 0)
+        {
+            return null;
+        }
+
+        for (var i = 0; i < args.Length; i++)
+        {
+            if (string.Equals(args[i], "--vault", StringComparison.OrdinalIgnoreCase) &&
+                i + 1 < args.Length &&
+                !string.IsNullOrWhiteSpace(args[i + 1]))
+            {
+                return new VaultPaths(args[i + 1]);
+            }
+
+            if (args[i].StartsWith("--vault=", StringComparison.OrdinalIgnoreCase))
+            {
+                var value = args[i]["--vault=".Length..];
+                if (!string.IsNullOrWhiteSpace(value))
+                {
+                    return new VaultPaths(value);
+                }
+            }
+        }
+
+        return null;
     }
 
 #if APPCAPSULE_WINDOWS
