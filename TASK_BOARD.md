@@ -13,11 +13,9 @@ Active coordination board for **AppCapsule** Milestones 2–4 and Milestone 1 po
 
 ## Ready for Headless Cloud Agent (`cloud`) Immediately
 
-These tasks live inside cross-platform `net10.0` projects or documentation with **zero overlap** against active local Windows tasks:
-
 | Task ID | Task | Owner | File Scope | Branch | Status | Environment (Cloud / Local) |
 |---|---|---|---|---|---|---|
-| **M4-02A** | Portfolio `README.md`, `docs/README.md`, and `docs/architecture.md` alignment across M1–M4 (accurate 13-command CLI reference, 22-adapter inventory, Wedge A/B rescue, Sandbox & Desktop overview) | `cloud` | `README.md`, `docs/README.md`, `docs/architecture.md` | `cloud/M4-02A-portfolio-docs` | `Ready (Cloud)` | `Cloud` |
+| *(empty — all planned Milestone 1–4 Cloud tasks completed)* | — | — | — | — | — | — |
 
 ---
 
@@ -45,4 +43,5 @@ These tasks live inside cross-platform `net10.0` projects or documentation with 
 | **M3-02B** | `WindowsSandboxProcessRunner`, `WindowsSandboxAvailability`, `WindowsSandboxVerificationService` & `capsule verify-sandbox` CLI | `antigravity` | PR #10 (`antigravity/M3-02B-wsb-runner`) | `Done` | `Local` |
 | **M1P-01** | Milestone 1 CLI UX & noise polish (conditional `system-dev-packages` note, deduplicated `Post-Restore Checklist:` / locks on `--yes`, vendor task filter, PowerShell version probe) | `antigravity` | PR #12 (`antigravity/M1P-01-cli-ux-polish`) | `Done` | `Local` |
 | **M4-01A** | Avalonia Desktop MVVM core & cross-platform UI shell (`AppCapsule.Desktop` 5 views + ViewModels bound to Core interfaces; DI seams) | `cloud` | PR #11 (`cloud/M4-01A-desktop-mvvm`) | `Done` | `Cloud` |
-| **M4-01B** | Windows Desktop integration (system tray drift monitor, UAC `--elevated-worker` handoff, `capsule schedule` Task Scheduler integration, `WindowsDesktopPlatformBridge`, & `win-x64` release publish verification) | `antigravity` | `antigravity/M4-01B-desktop-windows` | `Done` | `Local` |
+| **M4-01B** | Windows Desktop integration (system tray drift monitor, UAC `--elevated-worker` handoff, `capsule schedule` Task Scheduler integration, `WindowsDesktopPlatformBridge`, & `win-x64` release publish verification) | `antigravity` | PR #13 (`antigravity/M4-01B-desktop-windows`) | `Done` | `Local` |
+| **M4-02A** | Portfolio `README.md`, `docs/README.md`, and `docs/architecture.md` alignment across M1–M4 | `cloud` | PR #14 (`cloud/M4-02A-portfolio-docs`) | `Done` | `Cloud` |
