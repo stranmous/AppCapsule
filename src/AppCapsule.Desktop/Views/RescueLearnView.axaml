@@ -1,0 +1,43 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:AppCapsule.Desktop.ViewModels"
+             x:Class="AppCapsule.Desktop.Views.RescueLearnView"
+             x:DataType="vm:RescueLearnViewModel"
+             x:CompileBindings="True">
+  <StackPanel Spacing="18">
+    <TextBlock Text="Rescue &amp; Learn Tools" FontSize="24" FontWeight="SemiBold" />
+
+    <Border Background="#1E293B" CornerRadius="8" Padding="16">
+      <StackPanel Spacing="10">
+        <TextBlock Text="Dead-SSD Offline Rescue (Wedge B)" FontSize="16" FontWeight="SemiBold" />
+        <StackPanel Orientation="Horizontal" Spacing="8">
+          <TextBox PlaceholderText="Offline drive root (e.g. D:\)" Text="{Binding SourceRoot}" Width="260" />
+          <TextBox PlaceholderText="Original OS drive (C:)" Text="{Binding OriginalSystemDrive}" Width="90" />
+          <Button Content="Inspect Drive" Command="{Binding InspectOfflineDriveCommand}" Padding="12,6" />
+        </StackPanel>
+        <StackPanel Orientation="Horizontal" Spacing="8">
+          <ComboBox ItemsSource="{Binding DiscoveredUsers}" SelectedItem="{Binding SelectedRescueUser}" Width="200" />
+          <TextBox PlaceholderText="Report output directory..." Text="{Binding RescueOutputDirectory}" Width="240" />
+          <Button Content="Export Rescue Report" Command="{Binding ExportRescueReportCommand}" Padding="12,6" />
+        </StackPanel>
+        <TextBlock Text="{Binding RescueAccessWarning}" Foreground="#FCA5A5" FontSize="12" TextWrapping="Wrap" />
+      </StackPanel>
+    </Border>
+
+    <Border Background="#1E293B" CornerRadius="8" Padding="16">
+      <StackPanel Spacing="10">
+        <TextBlock Text="Learn App Adapter Recorder" FontSize="16" FontWeight="SemiBold" />
+        <StackPanel Orientation="Horizontal" Spacing="8">
+          <TextBox PlaceholderText="App Name (e.g. Acme Synth)" Text="{Binding LearnAppName}" Width="220" />
+          <TextBox PlaceholderText="Executable path (optional)" Text="{Binding LearnExecutablePath}" Width="260" />
+          <CheckBox Content="Elevated ETW Mode" IsChecked="{Binding UseElevatedEtw}" VerticalAlignment="Center" />
+          <Button Content="Synthesize / Record Draft" Command="{Binding RunLearnRecorderCommand}" Padding="12,6" />
+        </StackPanel>
+        <TextBlock Text="{Binding LearnModeSummary}" Foreground="#38BDF8" FontSize="12" />
+        <TextBox Text="{Binding DraftYamlPreview}" IsReadOnly="True" AcceptsReturn="True" Height="180" FontFamily="Consolas,Menlo,monospace" />
+      </StackPanel>
+    </Border>
+
+    <TextBlock Text="{Binding StatusMessage}" Foreground="#94A3B8" FontSize="12" TextWrapping="Wrap" />
+  </StackPanel>
+</UserControl>

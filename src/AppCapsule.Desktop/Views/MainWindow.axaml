@@ -1,0 +1,54 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:vm="using:AppCapsule.Desktop.ViewModels"
+        xmlns:views="using:AppCapsule.Desktop.Views"
+        x:Class="AppCapsule.Desktop.Views.MainWindow"
+        x:DataType="vm:MainWindowViewModel"
+        x:CompileBindings="True"
+        Title="AppCapsule — Workstation Time Machine &amp; Rescue"
+        Width="1180"
+        Height="760"
+        MinWidth="920"
+        MinHeight="620">
+  <Window.DataTemplates>
+    <DataTemplate DataType="{x:Type vm:DashboardViewModel}">
+      <views:DashboardView />
+    </DataTemplate>
+    <DataTemplate DataType="{x:Type vm:WorkstationViewModel}">
+      <views:WorkstationView />
+    </DataTemplate>
+    <DataTemplate DataType="{x:Type vm:SnapshotsViewModel}">
+      <views:SnapshotsView />
+    </DataTemplate>
+    <DataTemplate DataType="{x:Type vm:RestoreWizardViewModel}">
+      <views:RestoreWizardView />
+    </DataTemplate>
+    <DataTemplate DataType="{x:Type vm:RescueLearnViewModel}">
+      <views:RescueLearnView />
+    </DataTemplate>
+  </Window.DataTemplates>
+
+  <Grid ColumnDefinitions="230,*" RowDefinitions="*,Auto">
+    <Border Grid.Column="0" Grid.Row="0" Background="#161B26" BorderBrush="#2A3244" BorderThickness="0,0,1,0" Padding="16">
+      <StackPanel Spacing="8">
+        <TextBlock Text="AppCapsule" FontSize="20" FontWeight="Bold" Foreground="#F8FAFC" Margin="4,4,4,12" />
+        <Button Content="Dashboard" Command="{Binding NavigateDashboardCommand}" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Padding="12,10" />
+        <Button Content="Workstation &amp; Adapters" Command="{Binding NavigateWorkstationCommand}" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Padding="12,10" />
+        <Button Content="Snapshots &amp; Diff" Command="{Binding NavigateSnapshotsCommand}" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Padding="12,10" />
+        <Button Content="Restore &amp; Sandbox" Command="{Binding NavigateRestoreWizardCommand}" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Padding="12,10" />
+        <Button Content="Rescue &amp; Learn Tools" Command="{Binding NavigateRescueLearnCommand}" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Padding="12,10" />
+      </StackPanel>
+    </Border>
+
+    <ScrollViewer Grid.Column="1" Grid.Row="0" Padding="24">
+      <ContentControl Content="{Binding CurrentView}" />
+    </ScrollViewer>
+
+    <Border Grid.Column="0" Grid.ColumnSpan="2" Grid.Row="1" Background="#111622" BorderBrush="#2A3244" BorderThickness="0,1,0,0" Padding="14,8">
+      <DockPanel>
+        <TextBlock DockPanel.Dock="Left" Text="{Binding PlatformBanner}" Foreground="#94A3B8" FontSize="12" />
+        <TextBlock DockPanel.Dock="Right" Text="{Binding StatusMessage}" Foreground="#38BDF8" FontSize="12" HorizontalAlignment="Right" />
+      </DockPanel>
+    </Border>
+  </Grid>
+</Window>

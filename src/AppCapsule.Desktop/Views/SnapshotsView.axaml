@@ -1,0 +1,72 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:AppCapsule.Desktop.ViewModels"
+             xmlns:vault="using:AppCapsule.Core.Vault"
+             xmlns:svc="using:AppCapsule.Desktop.Services"
+             x:Class="AppCapsule.Desktop.Views.SnapshotsView"
+             x:DataType="vm:SnapshotsViewModel"
+             x:CompileBindings="True">
+  <StackPanel Spacing="14">
+    <TextBlock Text="Snapshots &amp; Semantic Diff" FontSize="24" FontWeight="SemiBold" />
+
+    <StackPanel Orientation="Horizontal" Spacing="10">
+      <Button Content="Refresh Timeline" Command="{Binding RefreshCommand}" Padding="12,6" />
+      <Button Content="Toggle Pin (Selected)" Command="{Binding TogglePinCommand}" Padding="12,6" />
+      <Button Content="Preview GC" Command="{Binding PreviewGcCommand}" Padding="12,6" />
+      <CheckBox Content="Include Noise Changes" IsChecked="{Binding IncludeNoise}" VerticalAlignment="Center" />
+      <Button Content="Compute Diff" Command="{Binding ComputeDiffCommand}" Padding="12,6" />
+    </StackPanel>
+
+    <Border Background="#1E293B" CornerRadius="6" Padding="12">
+      <TextBlock Text="{Binding GcPreviewSummary}" Foreground="#94A3B8" FontSize="12" TextWrapping="Wrap" />
+    </Border>
+
+    <Grid ColumnDefinitions="*,*" ColumnSpacing="12">
+      <StackPanel Grid.Column="0" Spacing="4">
+        <TextBlock Text="Baseline Snapshot (A)" FontSize="12" Foreground="#94A3B8" />
+        <ListBox ItemsSource="{Binding Snapshots}" SelectedItem="{Binding SelectedSnapshotA}" Height="180">
+          <ListBox.ItemTemplate>
+            <DataTemplate DataType="{x:Type vault:SnapshotRecord}">
+              <StackPanel Orientation="Horizontal" Spacing="8">
+                <TextBlock Text="{Binding SnapshotId}" FontWeight="SemiBold" />
+                <TextBlock Text="{Binding Kind}" Foreground="#38BDF8" />
+                <TextBlock Text="{Binding Pinned}" Foreground="#F59E0B" />
+              </StackPanel>
+            </DataTemplate>
+          </ListBox.ItemTemplate>
+        </ListBox>
+      </StackPanel>
+
+      <StackPanel Grid.Column="1" Spacing="4">
+        <TextBlock Text="Target Snapshot (B)" FontSize="12" Foreground="#94A3B8" />
+        <ListBox ItemsSource="{Binding Snapshots}" SelectedItem="{Binding SelectedSnapshotB}" Height="180">
+          <ListBox.ItemTemplate>
+            <DataTemplate DataType="{x:Type vault:SnapshotRecord}">
+              <StackPanel Orientation="Horizontal" Spacing="8">
+                <TextBlock Text="{Binding SnapshotId}" FontWeight="SemiBold" />
+                <TextBlock Text="{Binding Kind}" Foreground="#38BDF8" />
+                <TextBlock Text="{Binding Pinned}" Foreground="#F59E0B" />
+              </StackPanel>
+            </DataTemplate>
+          </ListBox.ItemTemplate>
+        </ListBox>
+      </StackPanel>
+    </Grid>
+
+    <TextBlock Text="Semantic Diff Results" FontSize="16" FontWeight="SemiBold" />
+    <ItemsControl ItemsSource="{Binding DiffRows}">
+      <ItemsControl.ItemTemplate>
+        <DataTemplate DataType="{x:Type svc:DesktopDiffRow}">
+          <Border Background="#1E293B" CornerRadius="6" Padding="10" Margin="0,0,0,6">
+            <StackPanel Spacing="2">
+              <TextBlock Text="{Binding LogicalPath}" FontWeight="SemiBold" />
+              <TextBlock Text="{Binding Detail}" Foreground="#94A3B8" FontSize="12" />
+            </StackPanel>
+          </Border>
+        </DataTemplate>
+      </ItemsControl.ItemTemplate>
+    </ItemsControl>
+
+    <TextBlock Text="{Binding StatusMessage}" Foreground="#94A3B8" FontSize="12" />
+  </StackPanel>
+</UserControl>

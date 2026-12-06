@@ -1,0 +1,273 @@
+using System.Collections.ObjectModel;
+using AppCapsule.Core.Engine;
+using AppCapsule.Core.Sandbox;
+using AppCapsule.Desktop.Services;
+using CommunityToolkit.Mvvm.ComponentModel;
+using CommunityToolkit.Mvvm.Input;
+
+namespace AppCapsule.Desktop.ViewModels;
+
+/// <summary>
+/// Editable volume remap row used in <see cref="RestoreWizardViewModel"/>.
+/// </summary>
+public sealed partial class EditableVolumeRemapViewModel : ObservableObject
+{
+    public string Alias { get; }
+    public string LastDriveLetter { get; }
+
+    [ObservableProperty]
+    private string _targetRootPath;
+
+    public bool IsResolved => !string.IsNullOrWhiteSpace(TargetRootPath);
+
+    public EditableVolumeRemapViewModel(string alias, string lastDriveLetter, string? targetRootPath)
+    {
+        Alias = alias;
+        LastDriveLetter = lastDriveLetter;
+        _targetRootPath = targetRootPath ?? string.Empty;
+    }
+
+    partial void OnTargetRootPathChanged(string value) => OnPropertyChanged(nameof(IsResolved));
+}
+
+/// <summary>
+/// Restore &amp; Sandbox Wizard view model coordinating target preview, compatibility warnings,
+/// interactive volume remapping, Restart Manager lock alerts, Windows Sandbox verification,
+/// UAC elevation status, and transactional apply/undo (Spec §8.9).
+/// </summary>
+public sealed partial class RestoreWizardViewModel : ViewModelBase
+{
+    private readonly IDesktopVaultService _vaultService;
+    private readonly IDesktopPlatformBridge _platformBridge;
+
+    public ObservableCollection<string> CompatibilityWarnings { get; } = [];
+    public ObservableCollection<EditableVolumeRemapViewModel> VolumeRemapRows { get; } = [];
+    public ObservableCollection<RestoreTargetLockInfo> LockingProcesses { get; } = [];
+
+    [ObservableProperty]
+    private string _targetSnapshotId = string.Empty;
+
+    [ObservableProperty]
+    private bool _requiresElevation;
+
+    [ObservableProperty]
+    private bool _skipElevated;
+
+    [ObservableProperty]
+    private bool _installWingetInSandbox;
+
+    [ObservableProperty]
+    private int _plannedFileOperations;
+
+    [ObservableProperty]
+    private int _plannedRegistryOperations;
+
+    [ObservableProperty]
+    private string _elevationNotice = "Standard-user execution active.";
+
+    [ObservableProperty]
+    private string _sandboxVerdictSummary = "Sandbox verification not run yet.";
+
+    [ObservableProperty]
+    private bool _hasUnresolvedVolumes;
+
+    [ObservableProperty]
+    private bool _hasLockingProcesses;
+
+    public bool CanApplyRestore => !string.IsNullOrWhiteSpace(TargetSnapshotId) && !HasUnresolvedVolumes && !HasLockingProcesses;
+
+    public RestoreWizardViewModel(
+        IDesktopVaultService vaultService,
+        IDesktopPlatformBridge platformBridge)
+    {
+        ArgumentNullException.ThrowIfNull(vaultService);
+        ArgumentNullException.ThrowIfNull(platformBridge);
+        _vaultService = vaultService;
+        _platformBridge = platformBridge;
+    }
+
+    partial void OnTargetSnapshotIdChanged(string value) => OnPropertyChanged(nameof(CanApplyRestore));
+
+    [RelayCommand]
+    public async Task InspectTargetAsync(CancellationToken ct = default)
+    {
+        if (string.IsNullOrWhiteSpace(TargetSnapshotId))
+        {
+            StatusMessage = "Enter or select a snapshot ID to preview restore.";
+            return;
+        }
+
+        IsBusy = true;
+        try
+        {
+            var currentMappings = BuildVolumeMappingsDictionary();
+            var preview = await _vaultService.PreviewRestoreAsync(TargetSnapshotId.Trim(), currentMappings, ct).ConfigureAwait(false);
+            var workerStatus = await _platformBridge.GetElevatedWorkerStatusAsync(ct).ConfigureAwait(false);
+
+            CompatibilityWarnings.Clear();
+            foreach (var warning in preview.CompatibilityWarnings)
+            {
+                CompatibilityWarnings.Add(warning);
+            }
+
+            VolumeRemapRows.Clear();
+            foreach (var vol in preview.Volumes)
+            {
+                var row = new EditableVolumeRemapViewModel(vol.Alias, vol.LastDriveLetter, vol.ResolvedTargetPath);
+                row.PropertyChanged += (_, _) => RecomputeBlockingState();
+                VolumeRemapRows.Add(row);
+            }
+
+            LockingProcesses.Clear();
+            foreach (var proc in preview.LockingProcesses)
+            {
+                LockingProcesses.Add(proc);
+            }
+
+            RequiresElevation = preview.RequiresElevation;
+            PlannedFileOperations = preview.PlannedFileOperations;
+            PlannedRegistryOperations = preview.PlannedRegistryOperations;
+            ElevationNotice = RequiresElevation
+                ? $"Elevated items detected (HKLM/hosts/System PATH). {workerStatus.StatusMessage}"
+                : "No elevation required — standard-user restore.";
+
+            RecomputeBlockingState();
+            StatusMessage = $"Preview ready: {PlannedFileOperations} file(s), {PlannedRegistryOperations} registry key(s), {LockingProcesses.Count} lock(s).";
+        }
+        finally
+        {
+            IsBusy = false;
+        }
+    }
+
+    [RelayCommand]
+    public async Task CloseLockingAppsAsync(CancellationToken ct = default)
+    {
+        if (LockingProcesses.Count == 0)
+        {
+            StatusMessage = "No locking processes to close.";
+            return;
+        }
+
+        IsBusy = true;
+        try
+        {
+            var pids = LockingProcesses.Select(static p => p.Pid).Distinct().ToList();
+            var closed = await _platformBridge.TryCloseLockingProcessesAsync(pids, TimeSpan.FromSeconds(5), ct).ConfigureAwait(false);
+            if (closed)
+            {
+                LockingProcesses.Clear();
+                RecomputeBlockingState();
+                StatusMessage = "Locking applications closed cleanly.";
+            }
+            else
+            {
+                StatusMessage = "Could not close all locking applications automatically; close them manually and re-inspect.";
+            }
+        }
+        finally
+        {
+            IsBusy = false;
+        }
+    }
+
+    [RelayCommand]
+    public async Task TestInSandboxAsync(CancellationToken ct = default)
+    {
+        if (string.IsNullOrWhiteSpace(TargetSnapshotId))
+        {
+            StatusMessage = "Specify a snapshot ID before launching Windows Sandbox.";
+            return;
+        }
+
+        IsBusy = true;
+        try
+        {
+            var report = await _platformBridge.RunWindowsSandboxAsync(
+                new SandboxRunOptions
+                {
+                    SnapshotOrCapsulePath = TargetSnapshotId.Trim(),
+                    InstallWinget = InstallWingetInSandbox,
+                    VolumeMappings = BuildVolumeMappingsDictionary()
+                },
+                ct).ConfigureAwait(false);
+
+            SandboxVerdictSummary = report.Passed
+                ? $"Sandbox PASSED ({report.AdaptersVerified.Count} verified, undo={report.UndoVerified}, {report.DurationMs} ms)."
+                : $"Sandbox FAILED ({report.Failures.Count} failure(s), exit={report.ExitCode}): {report.Failures.FirstOrDefault()?.Reason ?? report.LogExcerpt}";
+            StatusMessage = SandboxVerdictSummary;
+        }
+        finally
+        {
+            IsBusy = false;
+        }
+    }
+
+    [RelayCommand]
+    public async Task ApplyRestoreAsync(CancellationToken ct = default)
+    {
+        RecomputeBlockingState();
+        if (HasUnresolvedVolumes)
+        {
+            StatusMessage = "Resolve all missing volume mappings before applying restore.";
+            return;
+        }
+
+        if (HasLockingProcesses)
+        {
+            StatusMessage = "Close locking applications before applying restore.";
+            return;
+        }
+
+        IsBusy = true;
+        try
+        {
+            var result = await _vaultService.ApplyRestoreAsync(
+                TargetSnapshotId.Trim(),
+                BuildVolumeMappingsDictionary(),
+                SkipElevated,
+                ct).ConfigureAwait(false);
+            StatusMessage = result.Message;
+        }
+        finally
+        {
+            IsBusy = false;
+        }
+    }
+
+    [RelayCommand]
+    public async Task UndoLatestRestoreAsync(CancellationToken ct = default)
+    {
+        IsBusy = true;
+        try
+        {
+            var result = await _vaultService.UndoLatestRestoreAsync(ct).ConfigureAwait(false);
+            StatusMessage = result.Message;
+        }
+        finally
+        {
+            IsBusy = false;
+        }
+    }
+
+    public Dictionary<string, string> BuildVolumeMappingsDictionary()
+    {
+        var map = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var row in VolumeRemapRows)
+        {
+            if (row.IsResolved)
+            {
+                map[row.Alias] = row.TargetRootPath.Trim();
+            }
+        }
+
+        return map;
+    }
+
+    private void RecomputeBlockingState()
+    {
+        HasUnresolvedVolumes = VolumeRemapRows.Any(static r => !r.IsResolved);
+        HasLockingProcesses = LockingProcesses.Count > 0;
+        OnPropertyChanged(nameof(CanApplyRestore));
+    }
+}

@@ -1,0 +1,58 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:AppCapsule.Desktop.ViewModels"
+             xmlns:eng="using:AppCapsule.Core.Engine"
+             x:Class="AppCapsule.Desktop.Views.RestoreWizardView"
+             x:DataType="vm:RestoreWizardViewModel"
+             x:CompileBindings="True">
+  <StackPanel Spacing="14">
+    <TextBlock Text="Restore &amp; Sandbox Wizard" FontSize="24" FontWeight="SemiBold" />
+
+    <StackPanel Orientation="Horizontal" Spacing="10">
+      <TextBox PlaceholderText="Snapshot ID or .capsule path..." Text="{Binding TargetSnapshotId}" Width="320" />
+      <Button Content="Inspect Target" Command="{Binding InspectTargetCommand}" Padding="12,6" />
+      <CheckBox Content="Skip Elevated Items" IsChecked="{Binding SkipElevated}" VerticalAlignment="Center" />
+      <CheckBox Content="Install WinGet in Sandbox" IsChecked="{Binding InstallWingetInSandbox}" VerticalAlignment="Center" />
+    </StackPanel>
+
+    <Border Background="#1E293B" CornerRadius="6" Padding="12">
+      <StackPanel Spacing="4">
+        <TextBlock Text="{Binding ElevationNotice}" Foreground="#F59E0B" FontSize="12" TextWrapping="Wrap" />
+        <TextBlock Text="{Binding SandboxVerdictSummary}" Foreground="#38BDF8" FontSize="12" TextWrapping="Wrap" />
+      </StackPanel>
+    </Border>
+
+    <TextBlock Text="Volume Remapping" FontSize="16" FontWeight="SemiBold" />
+    <ItemsControl ItemsSource="{Binding VolumeRemapRows}">
+      <ItemsControl.ItemTemplate>
+        <DataTemplate DataType="{x:Type vm:EditableVolumeRemapViewModel}">
+          <Grid ColumnDefinitions="140,80,*" Margin="0,0,0,6">
+            <TextBlock Grid.Column="0" Text="{Binding Alias}" VerticalAlignment="Center" FontWeight="SemiBold" />
+            <TextBlock Grid.Column="1" Text="{Binding LastDriveLetter}" VerticalAlignment="Center" Foreground="#94A3B8" />
+            <TextBox Grid.Column="2" PlaceholderText="Target root path (e.g. D:\)" Text="{Binding TargetRootPath}" />
+          </Grid>
+        </DataTemplate>
+      </ItemsControl.ItemTemplate>
+    </ItemsControl>
+
+    <TextBlock Text="Restart Manager Locking Processes" FontSize="16" FontWeight="SemiBold" />
+    <ItemsControl ItemsSource="{Binding LockingProcesses}">
+      <ItemsControl.ItemTemplate>
+        <DataTemplate DataType="{x:Type eng:RestoreTargetLockInfo}">
+          <Border Background="#3B1D1D" CornerRadius="6" Padding="8" Margin="0,0,0,4">
+            <TextBlock Text="{Binding AppName}" Foreground="#FCA5A5" />
+          </Border>
+        </DataTemplate>
+      </ItemsControl.ItemTemplate>
+    </ItemsControl>
+
+    <StackPanel Orientation="Horizontal" Spacing="10">
+      <Button Content="Close Locking Apps" Command="{Binding CloseLockingAppsCommand}" Padding="12,8" />
+      <Button Content="Test in Windows Sandbox" Command="{Binding TestInSandboxCommand}" Padding="12,8" />
+      <Button Content="Apply Restore" Command="{Binding ApplyRestoreCommand}" IsEnabled="{Binding CanApplyRestore}" Padding="12,8" />
+      <Button Content="Undo Latest Restore" Command="{Binding UndoLatestRestoreCommand}" Padding="12,8" />
+    </StackPanel>
+
+    <TextBlock Text="{Binding StatusMessage}" Foreground="#94A3B8" FontSize="12" TextWrapping="Wrap" />
+  </StackPanel>
+</UserControl>
