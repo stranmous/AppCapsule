@@ -31,6 +31,27 @@ public static class Program
             Recursive = true
         };
 
+        var elevatedWorkerOption = new Option<bool>("--elevated-worker")
+        {
+            Description = "Internal: start authenticated elevated named-pipe worker.",
+            Hidden = true
+        };
+        var pipeOption = new Option<string?>("--pipe")
+        {
+            Description = "Internal: named pipe for --elevated-worker.",
+            Hidden = true
+        };
+        var targetUserSidOption = new Option<string?>("--target-user-sid")
+        {
+            Description = "Internal: allowed user SID for --elevated-worker ACLs.",
+            Hidden = true
+        };
+        var tokenFileOption = new Option<string?>("--token-file")
+        {
+            Description = "Internal: path to one-time 256-bit IPC handshake token file.",
+            Hidden = true
+        };
+
         CompositionRoot CreateRoot(string? vaultPath, string? targetUser, ParseResult parseResult)
         {
             if (parseResult.GetResult(vaultOption) is not null && string.IsNullOrWhiteSpace(vaultPath))
@@ -55,8 +76,33 @@ public static class Program
         var rootCommand = new RootCommand("AppCapsule — Reproducible Windows workstation configuration manager.")
         {
             vaultOption,
-            targetUserOption
+            targetUserOption,
+            elevatedWorkerOption,
+            pipeOption,
+            targetUserSidOption,
+            tokenFileOption
         };
+
+        rootCommand.SetAction(async (parseResult, ct) =>
+        {
+            if (!parseResult.GetValue(elevatedWorkerOption))
+            {
+                return await rootCommand.Parse(["--help"]).InvokeAsync(parseResult.InvocationConfiguration, ct)
+                    .ConfigureAwait(false);
+            }
+
+            var errWriter = parseResult.InvocationConfiguration.Error;
+            return await CompositionRoot.ExecuteSafelyAsync(
+                () => CreateRoot(parseResult.GetValue(vaultOption), parseResult.GetValue(targetUserOption), parseResult),
+                (root, token) => ElevatedWorkerCommand.RunAsync(
+                    root,
+                    parseResult.GetValue(pipeOption),
+                    parseResult.GetValue(targetUserSidOption),
+                    parseResult.GetValue(tokenFileOption),
+                    token),
+                errWriter,
+                ct).ConfigureAwait(false);
+        });
 
         rootCommand.Add(ScanCommand.Create(vaultOption, targetUserOption, CreateRoot));
         rootCommand.Add(CaptureCommand.Create(vaultOption, targetUserOption, CreateRoot));
@@ -68,6 +114,7 @@ public static class Program
         rootCommand.Add(ExportCommand.Create(vaultOption, targetUserOption, CreateRoot));
         rootCommand.Add(GcCommand.Create(vaultOption, targetUserOption, CreateRoot));
         rootCommand.Add(RescueCommand.Create(vaultOption, targetUserOption, CreateRoot));
+        rootCommand.Add(LearnCommand.Create(vaultOption, targetUserOption, CreateRoot));
 
         return rootCommand;
     }
