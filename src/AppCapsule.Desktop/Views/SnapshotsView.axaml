@@ -12,50 +12,85 @@
       <!-- Header -->
       <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
         <StackPanel Grid.Column="0" Spacing="4">
-          <TextBlock Text="Snapshots &amp; Semantic Diff"
+          <TextBlock Text="Save Points &amp; Export"
                      FontSize="26"
                      FontWeight="Bold"
-                     Foreground="{DynamicResource AppTextPrimary}" />
-          <TextBlock Text="Compare snapshots semantically, pin baselines against GC, and export encrypted .capsule or Git-Dir bundles."
+                     Foreground="{DynamicResource AppTextPrimary}"
+                     TextWrapping="Wrap" />
+          <TextBlock Text="Compare what changed between two save points, pin favorites, or export a portable backup for a new PC."
                      FontSize="13"
-                     TextWrapping="Wrap"
-                     Foreground="{DynamicResource AppTextMuted}" />
+                     Foreground="{DynamicResource AppTextMuted}"
+                     TextWrapping="Wrap" />
         </StackPanel>
 
-        <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
-          <Button Classes="secondary" Content="Refresh" Command="{Binding RefreshCommand}" />
-          <Button Classes="secondary" Content="Pin / Unpin (B)" Command="{Binding TogglePinCommand}" />
-          <Button Classes="secondary" Content="Open in Restore" Command="{Binding OpenSelectedInRestoreCommand}" />
-          <Button Classes="primary" Content="Compute Diff" Command="{Binding ComputeDiffCommand}" />
-        </StackPanel>
+        <WrapPanel Grid.Column="1" Orientation="Horizontal" ItemSpacing="8" LineSpacing="8" VerticalAlignment="Center">
+          <Button Classes="pill"
+                  Content="{Binding GuideToggleLabel}"
+                  Command="{Binding ToggleGuideCommand}"
+                  ToolTip.Tip="Show or hide the plain-English explanation for this screen." />
+          <Button Classes="secondary"
+                  Content="Refresh"
+                  Command="{Binding RefreshCommand}"
+                  ToolTip.Tip="Reloads your list of save points from the local vault. 100% read-only." />
+          <Button Classes="secondary"
+                  Content="Pin / Unpin (B)"
+                  Command="{Binding TogglePinCommand}"
+                  ToolTip.Tip="Pins or unpins the selected Newer Save Point (B) so automatic disk cleanup never deletes it." />
+          <Button Classes="secondary"
+                  Content="Open in Restore"
+                  Command="{Binding OpenSelectedInRestoreCommand}"
+                  ToolTip.Tip="Loads the selected Newer Save Point (B) into Restore &amp; Sandbox to preview changes. Nothing is modified until you click Apply Restore." />
+          <Button Classes="primary"
+                  Command="{Binding ComputeDiffCommand}"
+                  ToolTip.Tip="Compares Older Save Point (A) against Newer Save Point (B) and highlights real config changes. 100% read-only; never changes your PC.">
+            <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+              <Ellipse Width="7" Height="7" Fill="{DynamicResource AppAccentForeground}" VerticalAlignment="Center" />
+              <TextBlock Text="Compare Changes" VerticalAlignment="Center" />
+            </StackPanel>
+          </Button>
+        </WrapPanel>
       </Grid>
 
-      <!-- Dual Timeline Selection Cards -->
+      <!-- Collapsible "How This Works" Guide Banner -->
+      <Border Classes="guide-banner" IsVisible="{Binding ShowGuide}">
+        <StackPanel Spacing="4">
+          <TextBlock Text="How This Works — Compare History &amp; Export Portable Backups"
+                     FontSize="13"
+                     FontWeight="SemiBold"
+                     Foreground="{DynamicResource AppTextPrimary}" />
+          <TextBlock Text="Pick an Older Save Point (A) and a Newer Save Point (B) to see which settings changed — useful after an app update breaks your setup. Use Export Studio below to create a password-protected .capsule file for a USB drive or a secret-free Git folder."
+                     FontSize="12"
+                     Foreground="{DynamicResource AppTextMuted}"
+                     TextWrapping="Wrap" />
+        </StackPanel>
+      </Border>
+
+      <!-- Dual Timeline Selection Cards (Human-First) -->
       <Grid ColumnDefinitions="*,*" ColumnSpacing="14">
         <Border Grid.Column="0" Classes="card">
           <StackPanel Spacing="10">
-            <TextBlock Text="Baseline Snapshot (A)" FontSize="15" FontWeight="SemiBold" Foreground="{DynamicResource AppTextPrimary}" />
+            <TextBlock Text="Older Save Point (A)" FontSize="15" FontWeight="SemiBold" Foreground="{DynamicResource AppTextPrimary}" />
             <Border IsVisible="{Binding HasNoSnapshots}" Background="{DynamicResource AppSubtleBg}" CornerRadius="8" Padding="12">
-              <TextBlock Text="No snapshots available in vault." FontSize="12" Foreground="{DynamicResource AppTextMuted}" />
+              <TextBlock Text="No save points available in vault." FontSize="12" Foreground="{DynamicResource AppTextMuted}" />
             </Border>
             <ListBox Classes="capsule-list"
-                     MaxHeight="210"
+                     MaxHeight="220"
                      ItemsSource="{Binding TimelineItems}"
                      SelectedItem="{Binding SelectedTimelineItemA}">
               <ListBox.ItemTemplate>
                 <DataTemplate x:DataType="vm:SnapshotTimelineItem">
                   <StackPanel Spacing="3">
                     <StackPanel Orientation="Horizontal" Spacing="8">
-                      <TextBlock Text="{Binding SnapshotId}" FontWeight="SemiBold" FontSize="13" Foreground="{DynamicResource AppTextPrimary}" />
-                      <Border IsVisible="{Binding Pinned}" Background="{DynamicResource AppAccentSubtleBg}" CornerRadius="4" Padding="6,1">
+                      <TextBlock Text="{Binding DisplayTitle}" FontWeight="Bold" FontSize="14" Foreground="{DynamicResource AppTextPrimary}" />
+                      <Border IsVisible="{Binding Pinned}" Background="{DynamicResource AppAccentSubtleBg}" CornerRadius="4" Padding="6,1" ToolTip.Tip="Pinned save points are immune to automatic cleanup.">
                         <TextBlock Text="PINNED" FontSize="10" FontWeight="Bold" Foreground="{DynamicResource AppAccentBrush}" />
                       </Border>
                     </StackPanel>
                     <StackPanel Orientation="Horizontal" Spacing="10">
-                      <TextBlock Text="{Binding CreatedUtcDisplay}" FontSize="11" Foreground="{DynamicResource AppTextMuted}" />
-                      <TextBlock Text="{Binding LabelDisplay}" FontSize="11" Foreground="{DynamicResource AppTextMuted}" />
+                      <TextBlock Text="{Binding CreatedUtcDisplay}" FontSize="12" Foreground="{DynamicResource AppTextMuted}" />
+                      <TextBlock Text="{Binding SizeSummary}" FontSize="11" Foreground="{DynamicResource AppAccentBrush}" VerticalAlignment="Center" />
                     </StackPanel>
-                    <TextBlock Text="{Binding SizeSummary}" FontSize="11" Foreground="{DynamicResource AppAccentBrush}" />
+                    <TextBlock Text="{Binding SnapshotId}" FontSize="10" FontFamily="Consolas, monospace" Foreground="{DynamicResource AppTextMuted}" />
                   </StackPanel>
                 </DataTemplate>
               </ListBox.ItemTemplate>
@@ -65,12 +100,12 @@
 
         <Border Grid.Column="1" Classes="card">
           <StackPanel Spacing="10">
-            <TextBlock Text="Target Snapshot (B)" FontSize="15" FontWeight="SemiBold" Foreground="{DynamicResource AppTextPrimary}" />
+            <TextBlock Text="Newer Save Point (B)" FontSize="15" FontWeight="SemiBold" Foreground="{DynamicResource AppTextPrimary}" />
             <Border IsVisible="{Binding HasNoSnapshots}" Background="{DynamicResource AppSubtleBg}" CornerRadius="8" Padding="12">
-              <TextBlock Text="No snapshots available in vault." FontSize="12" Foreground="{DynamicResource AppTextMuted}" />
+              <TextBlock Text="No save points available in vault." FontSize="12" Foreground="{DynamicResource AppTextMuted}" />
             </Border>
             <ListBox Classes="capsule-list"
-                     MaxHeight="210"
+                     MaxHeight="220"
                      ItemsSource="{Binding TimelineItems}"
                      SelectedItem="{Binding SelectedTimelineItemB}">
               <ListBox.ItemTemplate>
@@ -78,23 +113,24 @@
                   <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
                     <StackPanel Grid.Column="0" Spacing="3">
                       <StackPanel Orientation="Horizontal" Spacing="8">
-                        <TextBlock Text="{Binding SnapshotId}" FontWeight="SemiBold" FontSize="13" Foreground="{DynamicResource AppTextPrimary}" />
-                        <Border IsVisible="{Binding Pinned}" Background="{DynamicResource AppAccentSubtleBg}" CornerRadius="4" Padding="6,1">
+                        <TextBlock Text="{Binding DisplayTitle}" FontWeight="Bold" FontSize="14" Foreground="{DynamicResource AppTextPrimary}" />
+                        <Border IsVisible="{Binding Pinned}" Background="{DynamicResource AppAccentSubtleBg}" CornerRadius="4" Padding="6,1" ToolTip.Tip="Pinned save points are immune to automatic cleanup.">
                           <TextBlock Text="PINNED" FontSize="10" FontWeight="Bold" Foreground="{DynamicResource AppAccentBrush}" />
                         </Border>
                       </StackPanel>
                       <StackPanel Orientation="Horizontal" Spacing="10">
-                        <TextBlock Text="{Binding CreatedUtcDisplay}" FontSize="11" Foreground="{DynamicResource AppTextMuted}" />
-                        <TextBlock Text="{Binding LabelDisplay}" FontSize="11" Foreground="{DynamicResource AppTextMuted}" />
+                        <TextBlock Text="{Binding CreatedUtcDisplay}" FontSize="12" Foreground="{DynamicResource AppTextMuted}" />
+                        <TextBlock Text="{Binding SizeSummary}" FontSize="11" Foreground="{DynamicResource AppAccentBrush}" VerticalAlignment="Center" />
                       </StackPanel>
-                      <TextBlock Text="{Binding SizeSummary}" FontSize="11" Foreground="{DynamicResource AppAccentBrush}" />
+                      <TextBlock Text="{Binding SnapshotId}" FontSize="10" FontFamily="Consolas, monospace" Foreground="{DynamicResource AppTextMuted}" />
                     </StackPanel>
                     <Button Grid.Column="1"
                             Classes="pill"
                             Content="Restore"
                             VerticalAlignment="Center"
                             Command="{Binding #Root.((vm:SnapshotsViewModel)DataContext).OpenSelectedInRestoreCommand}"
-                            CommandParameter="{Binding}" />
+                            CommandParameter="{Binding}"
+                            ToolTip.Tip="Loads this save point into Restore &amp; Sandbox to preview changes before applying." />
                   </Grid>
                 </DataTemplate>
               </ListBox.ItemTemplate>
@@ -103,92 +139,150 @@
         </Border>
       </Grid>
 
-      <!-- Export Studio + GC Preview Row -->
-      <Grid ColumnDefinitions="1.45*,1*" ColumnSpacing="14">
-        <!-- Export Studio Card -->
-        <Border Grid.Column="0" Classes="card">
-          <StackPanel Spacing="12">
-            <Grid ColumnDefinitions="*,Auto">
-              <TextBlock Grid.Column="0" Text="Export Studio (Target B)" FontSize="15" FontWeight="SemiBold" Foreground="{DynamicResource AppTextPrimary}" />
-              <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6">
-                <Button Classes="pill" Classes.active="{Binding IsCapsuleExportFormat}" Content="Capsule (.capsule)" Command="{Binding SelectCapsuleFormatCommand}" />
-                <Button Classes="pill" Classes.active="{Binding IsGitDirExportFormat}" Content="Git-Dir" Command="{Binding SelectGitDirFormatCommand}" />
-              </StackPanel>
-            </Grid>
+      <!-- Export Studio Card -->
+      <Border Classes="card">
+        <StackPanel Spacing="12">
+          <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10">
+            <StackPanel Grid.Column="0" Spacing="2">
+              <TextBlock Text="Export Portable Backup (Newer Save Point B)" FontSize="15" FontWeight="SemiBold" Foreground="{DynamicResource AppTextPrimary}" />
+              <TextBlock Text="Create a single portable file to move your setup to another PC, or a clean Git folder for dotfiles repos." FontSize="12" Foreground="{DynamicResource AppTextMuted}" TextWrapping="Wrap" />
+            </StackPanel>
+            <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+              <Button Classes="pill"
+                      Classes.active="{Binding IsCapsuleExportFormat}"
+                      Content="Portable File (.capsule)"
+                      Command="{Binding SelectCapsuleFormatCommand}"
+                      ToolTip.Tip="Exports a single compressed .capsule archive ideal for USB drives, cloud storage, or restoring on a new PC." />
+              <Button Classes="pill"
+                      Classes.active="{Binding IsGitDirExportFormat}"
+                      Content="Clean Git Folder (Secrets Stripped)"
+                      Command="{Binding SelectGitDirFormatCommand}"
+                      ToolTip.Tip="Exports human-readable config files with passwords, tokens, and private keys automatically stripped so it is safe to push to GitHub." />
+            </StackPanel>
+          </Grid>
 
-            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
-              <TextBox Grid.Column="0"
-                       Text="{Binding ExportOutputPath}"
-                       PlaceholderText="Export output folder or .capsule file path..." />
-              <Button Grid.Column="1" Classes="secondary" Content="Browse..." Command="{Binding BrowseExportPathCommand}" />
-            </Grid>
+          <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+            <TextBox Grid.Column="0"
+                     Text="{Binding ExportOutputPath}"
+                     PlaceholderText="Choose an export folder or .capsule file path..."
+                     ToolTip.Tip="Destination folder or .capsule file path where the exported backup will be written." />
+            <Button Grid.Column="1"
+                    Classes="secondary"
+                    Content="Browse..."
+                    Command="{Binding BrowseExportPathCommand}"
+                    ToolTip.Tip="Pick a destination folder on your PC." />
+          </Grid>
 
-            <WrapPanel Orientation="Horizontal" ItemSpacing="12" LineSpacing="8" VerticalAlignment="Center">
-              <ToggleSwitch IsVisible="{Binding IsCapsuleExportFormat}"
-                            IsChecked="{Binding ExportEncrypt}"
-                            OnContent="Encrypt (APPCAP01)"
-                            OffContent="Plaintext Archive" />
-              <TextBox IsVisible="{Binding ExportEncrypt}"
-                       Width="320"
-                       PasswordChar="•"
-                       Text="{Binding ExportPassphrase}"
-                       PlaceholderText="Enter Argon2id + AES-256-GCM passphrase..." />
-              <Button Classes="primary"
-                      Content="Export Snapshot"
-                      Command="{Binding ExportSelectedSnapshotCommand}" />
-            </WrapPanel>
-          </StackPanel>
-        </Border>
+          <WrapPanel Orientation="Horizontal" ItemSpacing="12" LineSpacing="8" VerticalAlignment="Center">
+            <ToggleSwitch IsVisible="{Binding IsCapsuleExportFormat}"
+                          IsChecked="{Binding ExportEncrypt}"
+                          OnContent="Password-Protect Backup (.capsule)"
+                          OffContent="Standard Archive (Unencrypted)"
+                          ToolTip.Tip="Encrypts your .capsule file with Argon2id key derivation + AES-256-GCM authenticated encryption (APPCAP01) so nobody can read it without your password." />
+            <TextBox IsVisible="{Binding ExportEncrypt}"
+                     Width="320"
+                     PasswordChar="•"
+                     Text="{Binding ExportPassphrase}"
+                     PlaceholderText="Enter a strong backup password..."
+                     ToolTip.Tip="Password used to encrypt this .capsule file. You will need this exact password to inspect or restore it later." />
+            <Button Classes="primary"
+                    Content="Export Backup"
+                    Command="{Binding ExportSelectedSnapshotCommand}"
+                    ToolTip.Tip="Writes the selected Newer Save Point (B) to the destination path above. Does not modify your installed apps." />
+          </WrapPanel>
+        </StackPanel>
+      </Border>
 
-        <!-- GC Preview Card -->
-        <Border Grid.Column="1" Classes="card">
-          <StackPanel Spacing="10">
-            <TextBlock Text="Vault Garbage Collection Preview" FontSize="15" FontWeight="SemiBold" Foreground="{DynamicResource AppTextPrimary}" />
-            <Grid ColumnDefinitions="*,*" ColumnSpacing="10">
+      <!-- Collapsible Vault Cleanup Expander (Closed by Default) -->
+      <Border Classes="card" Padding="14,10">
+        <Expander Header="Free Up Vault Disk Space (Retention Cleanup)"
+                  IsExpanded="False"
+                  HorizontalAlignment="Stretch"
+                  ToolTip.Tip="Optional maintenance tool to preview how much disk space you can reclaim by pruning old unpinned save points.">
+          <StackPanel Spacing="12" Margin="0,10,0,4">
+            <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+              <Border Classes="badge-safe"
+                      ToolTip.Tip="Previewing disk cleanup is 100% read-only and never deletes any backups.">
+                <StackPanel Orientation="Horizontal" Spacing="5">
+                  <Ellipse Width="6" Height="6" Fill="{DynamicResource AppSuccessFg}" VerticalAlignment="Center" />
+                  <TextBlock Text="Preview is Read-Only / Safe" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource AppSuccessFg}" />
+                </StackPanel>
+              </Border>
+              <TextBlock Text="Removes old unpinned save points beyond your retention rule. Preview is 100% read-only."
+                         FontSize="12"
+                         Foreground="{DynamicResource AppTextMuted}"
+                         TextWrapping="Wrap"
+                         VerticalAlignment="Center" />
+            </StackPanel>
+
+            <Grid ColumnDefinitions="180,180,Auto" ColumnSpacing="12">
               <StackPanel Grid.Column="0" Spacing="4">
-                <TextBlock Text="Keep Last" FontSize="11" Foreground="{DynamicResource AppTextMuted}" />
-                <NumericUpDown Minimum="1" Maximum="100" Value="{Binding GcKeepLast}" />
+                <TextBlock Text="Keep Latest Save Points" FontSize="11" Foreground="{DynamicResource AppTextMuted}" />
+                <NumericUpDown Minimum="1" Maximum="100" Value="{Binding GcKeepLast}" ToolTip.Tip="Always keep at least this many of your newest save points." />
               </StackPanel>
               <StackPanel Grid.Column="1" Spacing="4">
-                <TextBlock Text="Keep Monthly" FontSize="11" Foreground="{DynamicResource AppTextMuted}" />
-                <NumericUpDown Minimum="0" Maximum="60" Value="{Binding GcKeepMonthly}" />
+                <TextBlock Text="Keep Monthly Archives" FontSize="11" Foreground="{DynamicResource AppTextMuted}" />
+                <NumericUpDown Minimum="0" Maximum="60" Value="{Binding GcKeepMonthly}" ToolTip.Tip="Also keep 1 save point per month for this many past months." />
               </StackPanel>
+              <Button Grid.Column="2"
+                      Classes="secondary"
+                      Content="Preview Disk Space"
+                      Command="{Binding PreviewGcCommand}"
+                      VerticalAlignment="Bottom"
+                      ToolTip.Tip="Calculates how many old unpinned save points and bytes could be reclaimed. 100% read-only — deletes nothing." />
             </Grid>
-            <Button Classes="secondary" Content="Run GC Dry-Run Preview" Command="{Binding PreviewGcCommand}" HorizontalAlignment="Stretch" />
+
             <TextBlock Text="{Binding GcPreviewSummary}" FontSize="12" TextWrapping="Wrap" Foreground="{DynamicResource AppTextMuted}" />
           </StackPanel>
-        </Border>
-      </Grid>
+        </Expander>
+      </Border>
 
       <!-- Semantic Diff Panel -->
       <Border Classes="card">
         <StackPanel Spacing="12">
           <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="12">
-            <TextBlock Grid.Column="0" Text="Semantic Diff Results" FontSize="16" FontWeight="SemiBold" Foreground="{DynamicResource AppTextPrimary}" VerticalAlignment="Center" />
-            <CheckBox Grid.Column="1" Content="Include Noise" IsChecked="{Binding IncludeNoise}" VerticalAlignment="Center" />
-            <TextBox Grid.Column="2" Width="280" Text="{Binding DiffSearchQuery}" PlaceholderText="Filter diff paths, adapters, or details..." />
+            <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+              <TextBlock Text="What Changed (A → B)" FontSize="16" FontWeight="SemiBold" Foreground="{DynamicResource AppTextPrimary}" VerticalAlignment="Center" />
+              <Border Classes="badge-safe" ToolTip.Tip="Comparing save points is 100% read-only and never touches your PC.">
+                <StackPanel Orientation="Horizontal" Spacing="5">
+                  <Ellipse Width="6" Height="6" Fill="{DynamicResource AppSuccessFg}" VerticalAlignment="Center" />
+                  <TextBlock Text="Read-Only" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource AppSuccessFg}" />
+                </StackPanel>
+              </Border>
+            </StackPanel>
+            <CheckBox Grid.Column="1"
+                      Content="Show Minor Noise"
+                      IsChecked="{Binding IncludeNoise}"
+                      VerticalAlignment="Center"
+                      ToolTip.Tip="Include cosmetic formatting or timestamp-only changes that AppCapsule normally hides." />
+            <TextBox Grid.Column="2"
+                     Width="280"
+                     Text="{Binding DiffSearchQuery}"
+                     PlaceholderText="Filter changed files or apps..."
+                     ToolTip.Tip="Search within the comparison results by app ID, file path, or change detail." />
           </Grid>
 
           <!-- Summary Pill Counts -->
           <WrapPanel Orientation="Horizontal" ItemSpacing="8" LineSpacing="8">
-            <Border Background="{DynamicResource AppSuccessBg}" CornerRadius="12" Padding="10,4">
+            <Border Background="{DynamicResource AppSuccessBg}" CornerRadius="12" Padding="10,4" ToolTip.Tip="Files or settings newly added in Save Point B.">
               <TextBlock Text="{Binding AddedDiffCount, StringFormat='+{0} Added'}" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource AppSuccessFg}" />
             </Border>
-            <Border Background="{DynamicResource AppWarningBg}" CornerRadius="12" Padding="10,4">
+            <Border Background="{DynamicResource AppWarningBg}" CornerRadius="12" Padding="10,4" ToolTip.Tip="Files or settings modified between Save Point A and B.">
               <TextBlock Text="{Binding ModifiedDiffCount, StringFormat='~{0} Modified'}" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource AppWarningFg}" />
             </Border>
-            <Border Background="{DynamicResource AppDangerBg}" CornerRadius="12" Padding="10,4">
+            <Border Background="{DynamicResource AppDangerBg}" CornerRadius="12" Padding="10,4" ToolTip.Tip="Files or settings present in Save Point A but removed in B.">
               <TextBlock Text="{Binding RemovedDiffCount, StringFormat='-{0} Removed'}" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource AppDangerFg}" />
             </Border>
-            <Border Background="{DynamicResource AppNoiseBg}" CornerRadius="12" Padding="10,4">
+            <Border Background="{DynamicResource AppNoiseBg}" CornerRadius="12" Padding="10,4" ToolTip.Tip="Volatile or cosmetic-only changes (timestamps, whitespace) that don't affect behavior.">
               <TextBlock Text="{Binding NoiseDiffCount, StringFormat='{}{0} Noise'}" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource AppNoiseFg}" />
             </Border>
           </WrapPanel>
 
           <Border IsVisible="{Binding HasNoDiffRows}" Background="{DynamicResource AppSubtleBg}" CornerRadius="8" Padding="14">
-            <TextBlock Text="No diff entries to display. Select two snapshots and click Compute Diff, or clear the diff search filter."
+            <TextBlock Text="No changes to display. Pick two save points above and click Compare Changes, or clear the search filter."
                        FontSize="12"
-                       Foreground="{DynamicResource AppTextMuted}" />
+                       Foreground="{DynamicResource AppTextMuted}"
+                       TextWrapping="Wrap" />
           </Border>
 
           <ItemsControl ItemsSource="{Binding FilteredDiffRows}">
@@ -201,7 +295,6 @@
                         Padding="12,9"
                         Margin="0,0,0,6">
                   <Grid ColumnDefinitions="92,150,*,Auto" ColumnSpacing="10">
-                    <!-- Color-coded badge -->
                     <Panel Grid.Column="0" VerticalAlignment="Center">
                       <Border IsVisible="{Binding IsAdded}" Background="{DynamicResource AppSuccessBg}" CornerRadius="4" Padding="6,2" HorizontalAlignment="Left">
                         <TextBlock Text="{Binding BadgeText}" FontSize="10" FontWeight="Bold" Foreground="{DynamicResource AppSuccessFg}" />

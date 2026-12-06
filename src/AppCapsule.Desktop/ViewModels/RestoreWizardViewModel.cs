@@ -33,7 +33,7 @@ public sealed partial class EditableVolumeRemapViewModel : ObservableObject
 /// <summary>
 /// Interactive Restore &amp; Sandbox Wizard view model with vault Snapshot Picker,
 /// step-by-step readiness indicators, volume remapping, Restart Manager lock alerts,
-/// Windows Sandbox verification, UAC elevation status, and transactional apply/undo (Spec Â§8.9).
+/// Windows Sandbox verification, UAC elevation status, and transactional apply/undo (Spec §8.9).
 /// </summary>
 public sealed partial class RestoreWizardViewModel : ViewModelBase
 {
@@ -183,7 +183,7 @@ public sealed partial class RestoreWizardViewModel : ViewModelBase
         PlannedRegistryOperations = preview.PlannedRegistryOperations;
         ElevationNotice = RequiresElevation
             ? $"Elevated items detected (HKLM/hosts/System PATH). {workerStatus.StatusMessage}"
-            : "No elevation required â€” standard-user restore.";
+            : "No elevation required \u2014 standard-user restore.";
 
         RecomputeBlockingState();
         StatusMessage = $"Preview ready: {PlannedFileOperations} file(s), {PlannedRegistryOperations} registry key(s), {LockingProcesses.Count} lock(s).";

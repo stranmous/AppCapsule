@@ -9,7 +9,7 @@ namespace AppCapsule.Desktop.ViewModels;
 /// <summary>
 /// Root shell view model hosting the 6 sidebar views, cross-view jump actions,
 /// Dark/Light theme toggle, capability status pills, dismissible top toast banner,
-/// and lazy first-visit data auto-loading (Spec Â§8.9).
+/// and lazy first-visit data auto-loading (Spec §8.9).
 /// </summary>
 public sealed partial class MainWindowViewModel : ViewModelBase
 {
@@ -75,15 +75,18 @@ public sealed partial class MainWindowViewModel : ViewModelBase
             platformBridge,
             openRestoreAction: (id, sandbox) => JumpToSnapshotRestoreAsync(id, sandbox));
         RestoreWizard = new RestoreWizardViewModel(vaultService, platformBridge);
-        RescueLearn = new RescueLearnViewModel(vaultService, platformBridge);
+        RescueLearn = new RescueLearnViewModel(
+            vaultService,
+            platformBridge,
+            onCustomAdapterSaved: OnCustomAdapterSavedAsync);
         Schedule = new ScheduleViewModel(platformBridge);
 
         _currentView = Dashboard;
         var caps = platformBridge.GetCapabilities();
         _platformBanner = caps.PlatformSummary;
         _capabilityPillText = caps.IsWindowsSandboxAvailable
-            ? (caps.IsElevated ? "Sandbox Ready â€¢ Admin" : "Sandbox Ready â€¢ Standard")
-            : (caps.IsWindows ? "Windows â€¢ Standard" : "Cross-Platform Preview");
+            ? (caps.IsElevated ? "Sandbox Ready \u2022 Admin" : "Sandbox Ready \u2022 Standard")
+            : (caps.IsWindows ? "Windows \u2022 Standard" : "Cross-Platform Preview");
         StatusMessage = "Ready";
     }
 
@@ -162,7 +165,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase
     }
 
     /// <summary>
-    /// Jumps from Dashboard directly to Snapshots &amp; Diff pre-focused on <paramref name="snapshotId"/>.
+    /// Jumps from Dashboard directly to Save Points &amp; Export pre-focused on <paramref name="snapshotId"/>.
     /// </summary>
     public async Task JumpToSnapshotDiffAsync(string snapshotId, CancellationToken ct = default)
     {
@@ -170,11 +173,11 @@ public sealed partial class MainWindowViewModel : ViewModelBase
         CurrentView = Snapshots;
         _snapshotsLoaded = true;
         await Snapshots.FocusSnapshotAndDiffAsync(snapshotId, ct);
-        ShowToast($"Opened semantic diff for snapshot '{snapshotId}'.");
+        ShowToast($"Opened comparison for save point '{snapshotId}'.");
     }
 
     /// <summary>
-    /// Jumps from Dashboard or Snapshots directly to Restore &amp; Sandbox Wizard pre-populated with <paramref name="snapshotId"/>.
+    /// Jumps from Dashboard or Save Points directly to Restore &amp; Sandbox pre-populated with <paramref name="snapshotId"/>.
     /// </summary>
     public async Task JumpToSnapshotRestoreAsync(string snapshotId, bool autoRunSandbox = false, CancellationToken ct = default)
     {
@@ -195,7 +198,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase
         }
         else
         {
-            ShowToast($"Loaded snapshot '{snapshotId}' into Restore Wizard.");
+            ShowToast($"Loaded save point '{snapshotId}' into Restore & Sandbox.");
         }
     }
 
@@ -216,6 +219,13 @@ public sealed partial class MainWindowViewModel : ViewModelBase
 
     [RelayCommand]
     public void NavigateSchedule() => Navigate(DesktopNavSection.Schedule);
+
+    private async Task OnCustomAdapterSavedAsync()
+    {
+        _workstationLoaded = true;
+        await Workstation.RefreshAsync();
+        ShowToast("Custom adapter saved and added to Tracked Apps.");
+    }
 
     private ViewModelBase ResolveViewModel(DesktopNavSection section) => section switch
     {

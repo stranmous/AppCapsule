@@ -7,67 +7,186 @@
              x:CompileBindings="True">
 
   <ScrollViewer>
-    <StackPanel Spacing="22">
-      <!-- Hero Header -->
-      <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+    <StackPanel Spacing="20">
+      <!-- Hero Header + Optional Backup Label + Actions -->
+      <Grid ColumnDefinitions="*,Auto" ColumnSpacing="14">
         <StackPanel Grid.Column="0" Spacing="4">
           <TextBlock Text="Workstation Dashboard"
                      FontSize="26"
                      FontWeight="Bold"
-                     TextWrapping="Wrap"
-                     Foreground="{DynamicResource AppTextPrimary}" />
-          <TextBlock Text="Live vault health, CAS deduplication telemetry, recent snapshots, and one-click recovery."
+                     Foreground="{DynamicResource AppTextPrimary}"
+                     TextWrapping="Wrap" />
+          <TextBlock Text="Back up your Windows apps and settings in one click, check what changed, and restore safely."
                      FontSize="13"
-                     TextWrapping="Wrap"
-                     Foreground="{DynamicResource AppTextMuted}" />
+                     Foreground="{DynamicResource AppTextMuted}"
+                     TextWrapping="Wrap" />
         </StackPanel>
 
-        <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
+        <WrapPanel Grid.Column="1" Orientation="Horizontal" ItemSpacing="8" LineSpacing="8" VerticalAlignment="Center">
+          <Button Classes="pill"
+                  Content="{Binding GuideToggleLabel}"
+                  Command="{Binding ToggleGuideCommand}"
+                  ToolTip.Tip="Show or hide the plain-English explanation for this screen." />
+          <Button Classes="pill"
+                  Content="{Binding QuickStartToggleLabel}"
+                  Command="{Binding ToggleQuickStartCommand}"
+                  ToolTip.Tip="Show or hide the 3-step Quick Start walkthrough card." />
           <Button Classes="secondary"
                   Content="Refresh Vault"
-                  Command="{Binding RefreshCommand}" />
+                  Command="{Binding RefreshCommand}"
+                  ToolTip.Tip="Reloads your saved backups and tracked app counts from the local vault. 100% read-only; never changes your PC." />
           <Button Classes="secondary"
-                  Content="Quick Scan"
-                  Command="{Binding QuickScanCommand}" />
-          <Button Classes="primary"
-                  Command="{Binding QuickCaptureCommand}">
-            <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
-              <PathIcon Data="{StaticResource IconSpark}" Width="14" Height="14" />
-              <TextBlock Text="Quick Capture" VerticalAlignment="Center" />
+                  Command="{Binding QuickScanCommand}"
+                  ToolTip.Tip="Scans which supported apps are installed on this PC right now. 100% read-only; does not modify any files.">
+            <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+              <Ellipse Width="7" Height="7" Fill="{DynamicResource AppSuccessFg}" VerticalAlignment="Center" />
+              <TextBlock Text="Scan PC" VerticalAlignment="Center" />
             </StackPanel>
           </Button>
-        </StackPanel>
+        </WrapPanel>
       </Grid>
+
+      <!-- Collapsible "How This Works" Guide Banner -->
+      <Border Classes="guide-banner" IsVisible="{Binding ShowGuide}">
+        <StackPanel Spacing="4">
+          <TextBlock Text="How This Works — Your Backup Command Center"
+                     FontSize="13"
+                     FontWeight="SemiBold"
+                     Foreground="{DynamicResource AppTextPrimary}"
+                     TextWrapping="Wrap" />
+          <TextBlock Text="AppCapsule saves a deduplicated copy of your app settings, dotfiles, and Windows preferences without touching your personal documents. Give a backup a memorable name (like &quot;before-windows-update&quot;) so you can jump back to it anytime."
+                     FontSize="12"
+                     Foreground="{DynamicResource AppTextMuted}"
+                     TextWrapping="Wrap" />
+        </StackPanel>
+      </Border>
+
+      <!-- Quick Capture Bar with Optional Backup Label -->
+      <Border Classes="card" Padding="14,12">
+        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+          <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
+            <Border Classes="badge-safe"
+                    VerticalAlignment="Center"
+                    ToolTip.Tip="Saving a backup only reads your app configs and writes into AppCapsule's private vault. It never modifies your apps or Windows settings.">
+              <StackPanel Orientation="Horizontal" Spacing="5">
+                <Ellipse Width="6" Height="6" Fill="{DynamicResource AppSuccessFg}" VerticalAlignment="Center" />
+                <TextBlock Text="Read-Only on PC" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource AppSuccessFg}" />
+              </StackPanel>
+            </Border>
+            <TextBox Width="300"
+                     Text="{Binding CaptureLabel}"
+                     PlaceholderText="Optional name (e.g. before-update)"
+                     ToolTip.Tip="Optional friendly name for this save point so you can recognize it later (e.g., &quot;before-driver-update&quot; or &quot;clean-vscode-setup&quot;)." />
+          </StackPanel>
+
+          <Button Grid.Column="1"
+                  Classes="primary"
+                  Command="{Binding QuickCaptureCommand}"
+                  ToolTip.Tip="Captures a new save point of all tracked apps into your local AppCapsule vault. Safe and read-only on your PC — never alters installed apps.">
+            <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+              <PathIcon Data="{StaticResource IconSpark}" Width="14" Height="14" />
+              <TextBlock Text="Save Backup Now" VerticalAlignment="Center" />
+            </StackPanel>
+          </Button>
+        </Grid>
+      </Border>
+
+      <!-- Dismissible 3-Step Quick Start Card -->
+      <Border Classes="card" IsVisible="{Binding ShowQuickStart}">
+        <StackPanel Spacing="12">
+          <Grid ColumnDefinitions="*,Auto">
+            <StackPanel Grid.Column="0" Spacing="2">
+              <TextBlock Text="Quick Start — New to AppCapsule?"
+                         FontSize="16"
+                         FontWeight="SemiBold"
+                         Foreground="{DynamicResource AppTextPrimary}" />
+              <TextBlock Text="Follow these three safe steps to protect your current setup or move it to a new Windows PC."
+                         FontSize="12"
+                         Foreground="{DynamicResource AppTextMuted}"
+                         TextWrapping="Wrap" />
+            </StackPanel>
+            <Button Grid.Column="1"
+                    Classes="pill"
+                    Content="Hide Guide"
+                    Command="{Binding ToggleQuickStartCommand}"
+                    VerticalAlignment="Top"
+                    ToolTip.Tip="Hides this 3-step Quick Start card. You can bring it back anytime with '? Show Quick Start'." />
+          </Grid>
+
+          <Grid ColumnDefinitions="*,*,*" ColumnSpacing="12">
+            <!-- Step 1 -->
+            <Border Grid.Column="0" Background="{DynamicResource AppSurfaceBg}" BorderBrush="{DynamicResource AppBorderBrush}" BorderThickness="1" CornerRadius="10" Padding="14">
+              <StackPanel Spacing="8">
+                <TextBlock Text="1. Save Your Setup" FontSize="14" FontWeight="Bold" Foreground="{DynamicResource AppAccentBrush}" />
+                <TextBlock Text="Snapshot your installed app configs and Windows preferences into the local vault." FontSize="12" Foreground="{DynamicResource AppTextMuted}" TextWrapping="Wrap" />
+                <Button Classes="secondary"
+                        Content="Save Backup Now"
+                        Command="{Binding QuickCaptureCommand}"
+                        HorizontalAlignment="Left"
+                        ToolTip.Tip="Creates a new save point right now using the optional label above. Safe and read-only on your PC." />
+              </StackPanel>
+            </Border>
+
+            <!-- Step 2 -->
+            <Border Grid.Column="1" Background="{DynamicResource AppSurfaceBg}" BorderBrush="{DynamicResource AppBorderBrush}" BorderThickness="1" CornerRadius="10" Padding="14">
+              <StackPanel Spacing="8">
+                <TextBlock Text="2. Export for a New PC" FontSize="14" FontWeight="Bold" Foreground="{DynamicResource AppAccentBrush}" />
+                <TextBlock Text="Bundle any save point into a password-protected .capsule file or secret-free Git folder." FontSize="12" Foreground="{DynamicResource AppTextMuted}" TextWrapping="Wrap" />
+                <Button Classes="secondary"
+                        Content="Open Save Points &amp; Export"
+                        Command="{Binding OpenSnapshotsCommand}"
+                        HorizontalAlignment="Left"
+                        ToolTip.Tip="Jumps to Save Points &amp; Export where you can compare changes or export a portable .capsule file." />
+              </StackPanel>
+            </Border>
+
+            <!-- Step 3 -->
+            <Border Grid.Column="2" Background="{DynamicResource AppSurfaceBg}" BorderBrush="{DynamicResource AppBorderBrush}" BorderThickness="1" CornerRadius="10" Padding="14">
+              <StackPanel Spacing="8">
+                <TextBlock Text="3. Test Safely in Sandbox" FontSize="14" FontWeight="Bold" Foreground="{DynamicResource AppAccentBrush}" />
+                <TextBlock Text="Verify a restore inside an isolated Windows Sandbox before touching your real PC." FontSize="12" Foreground="{DynamicResource AppTextMuted}" TextWrapping="Wrap" />
+                <Button Classes="secondary"
+                        Content="Open Restore &amp; Sandbox"
+                        Command="{Binding OpenRestoreWizardCommand}"
+                        HorizontalAlignment="Left"
+                        ToolTip.Tip="Jumps to Restore &amp; Sandbox to preview changes or dry-run your backup in Windows Sandbox." />
+              </StackPanel>
+            </Border>
+          </Grid>
+        </StackPanel>
+      </Border>
 
       <!-- 4 Elevated KPI Cards -->
       <Grid ColumnDefinitions="*,*,*,*" ColumnSpacing="14">
         <!-- Active Profile -->
-        <Border Grid.Column="0" Classes="kpi-card">
+        <Border Grid.Column="0" Classes="kpi-card"
+                ToolTip.Tip="The workstation profile currently selected for backups and app tracking.">
           <StackPanel Spacing="8">
             <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
               <PathIcon Data="{StaticResource IconShield}" Width="15" Height="15" Foreground="{DynamicResource AppAccentBrush}" />
               <TextBlock Text="ACTIVE PROFILE" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource AppTextMuted}" />
             </StackPanel>
             <TextBlock Text="{Binding ActiveProfile}"
-                       FontSize="19"
+                       FontSize="18"
                        FontWeight="Bold"
                        Foreground="{DynamicResource AppTextPrimary}"
                        TextTrimming="CharacterEllipsis" />
-            <TextBlock Text="{Binding TotalAdaptersCount, StringFormat='{}{0} adapters tracked'}"
+            <TextBlock Text="{Binding TotalAdaptersCount, StringFormat='{}{0} apps &amp; settings tracked'}"
                        FontSize="12"
                        Foreground="{DynamicResource AppTextMuted}" />
           </StackPanel>
         </Border>
 
-        <!-- Latest Snapshot -->
-        <Border Grid.Column="1" Classes="kpi-card">
+        <!-- Latest Save Point (Human-First Title) -->
+        <Border Grid.Column="1" Classes="kpi-card"
+                ToolTip.Tip="Your most recent saved backup. Hover or open Save Points &amp; Export to view its technical ID and full contents.">
           <StackPanel Spacing="8">
             <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
               <PathIcon Data="{StaticResource IconSnapshots}" Width="15" Height="15" Foreground="{DynamicResource AppAccentBrush}" />
-              <TextBlock Text="LATEST SNAPSHOT" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource AppTextMuted}" />
+              <TextBlock Text="LATEST SAVE POINT" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource AppTextMuted}" />
             </StackPanel>
-            <TextBlock Text="{Binding LastSnapshotId}"
-                       FontSize="19"
+            <TextBlock Text="{Binding LastSnapshotTitle}"
+                       FontSize="18"
                        FontWeight="Bold"
                        Foreground="{DynamicResource AppTextPrimary}"
                        TextTrimming="CharacterEllipsis" />
@@ -78,30 +197,31 @@
           </StackPanel>
         </Border>
 
-        <!-- CAS Deduplication -->
-        <Border Grid.Column="2" Classes="kpi-card">
+        <!-- Space Saved -->
+        <Border Grid.Column="2" Classes="kpi-card"
+                ToolTip.Tip="Percentage of vault disk space saved through automatic content deduplication (identical files are stored once) and Brotli compression.">
           <StackPanel Spacing="8">
             <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
               <PathIcon Data="{StaticResource IconAdapters}" Width="15" Height="15" Foreground="{DynamicResource AppAccentBrush}" />
-              <TextBlock Text="CAS DEDUP RATIO" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource AppTextMuted}" />
+              <TextBlock Text="SPACE SAVED" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource AppTextMuted}" />
             </StackPanel>
             <Grid ColumnDefinitions="*,Auto">
               <TextBlock Grid.Column="0"
                          Text="{Binding DeduplicationRatioDisplay}"
-                         FontSize="19"
+                         FontSize="18"
                          FontWeight="Bold"
                          Foreground="{DynamicResource AppTextPrimary}" />
               <TextBlock Grid.Column="1"
-                         Text="{Binding TotalSnapshots, StringFormat='{}{0} total'}"
+                         Text="{Binding TotalSnapshots, StringFormat='{}{0} saved'}"
                          FontSize="12"
                          Foreground="{DynamicResource AppTextMuted}"
                          VerticalAlignment="Bottom" />
             </Grid>
             <ProgressBar Minimum="0"
                          Maximum="100"
-                         Value="{Binding DeduplicationRatioPercent}"
                          MinWidth="0"
                          HorizontalAlignment="Stretch"
+                         Value="{Binding DeduplicationRatioPercent}"
                          Height="6"
                          CornerRadius="3"
                          Foreground="{DynamicResource AppAccentBrush}" />
@@ -109,14 +229,14 @@
         </Border>
 
         <!-- Live Drift -->
-        <Border Grid.Column="3" Classes="kpi-card">
+        <Border Grid.Column="3" Classes="kpi-card"
+                ToolTip.Tip="Shows whether your PC's app settings have changed since your last save point. 'In Sync' means nothing important has changed.">
           <StackPanel Spacing="8">
             <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
               <PathIcon Data="{StaticResource IconSchedule}" Width="15" Height="15" Foreground="{DynamicResource AppAccentBrush}" />
-              <TextBlock Text="LIVE DRIFT" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource AppTextMuted}" />
+              <TextBlock Text="SETTINGS STATUS" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource AppTextMuted}" />
             </StackPanel>
             <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
-              <!-- In Sync Green Pill -->
               <Border IsVisible="{Binding !HasDrift}"
                       Background="{DynamicResource AppSuccessBg}"
                       CornerRadius="12"
@@ -126,7 +246,6 @@
                            FontWeight="Bold"
                            Foreground="{DynamicResource AppSuccessFg}" />
               </Border>
-              <!-- Drift Warning Amber Pill -->
               <Border IsVisible="{Binding HasDrift}"
                       Background="{DynamicResource AppWarningBg}"
                       CornerRadius="12"
@@ -147,19 +266,19 @@
 
       <!-- Two-Column Interactive Workspace -->
       <Grid ColumnDefinitions="1.45*,1*" ColumnSpacing="16">
-        <!-- Recent Snapshots Card with One-Click Jump Actions -->
+        <!-- Recent Save Points Card with Human-First Titles & One-Click Jump Actions -->
         <Border Grid.Column="0" Classes="card">
           <StackPanel Spacing="14">
-            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10">
+            <Grid ColumnDefinitions="*,Auto">
               <StackPanel Grid.Column="0" Spacing="2">
-                <TextBlock Text="Recent Snapshots"
+                <TextBlock Text="Recent Save Points"
                            FontSize="16"
                            FontWeight="SemiBold"
                            Foreground="{DynamicResource AppTextPrimary}" />
-                <TextBlock Text="Jump directly into semantic diff, transactional restore, or Windows Sandbox."
+                <TextBlock Text="Compare changes, test a restore in Windows Sandbox, or load into Restore &amp; Sandbox."
                            FontSize="12"
-                           TextWrapping="Wrap"
-                           Foreground="{DynamicResource AppTextMuted}" />
+                           Foreground="{DynamicResource AppTextMuted}"
+                           TextWrapping="Wrap" />
               </StackPanel>
               <TextBlock Grid.Column="1"
                          Text="{Binding TotalSnapshots, StringFormat='{}{0} in vault'}"
@@ -174,10 +293,10 @@
                     CornerRadius="8"
                     Padding="16">
               <StackPanel Spacing="6">
-                <TextBlock Text="No snapshots recorded yet."
+                <TextBlock Text="No save points recorded yet."
                            FontWeight="SemiBold"
                            Foreground="{DynamicResource AppTextPrimary}" />
-                <TextBlock Text="Click Quick Capture above to create your first deduplicated workstation snapshot."
+                <TextBlock Text="Click Save Backup Now above to create your first workstation backup."
                            FontSize="12"
                            Foreground="{DynamicResource AppTextMuted}"
                            TextWrapping="Wrap" />
@@ -193,54 +312,57 @@
                           CornerRadius="10"
                           Padding="12,10"
                           Margin="0,0,0,8">
-                    <StackPanel Spacing="8">
-                      <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
-                        <TextBlock Grid.Column="0"
-                                   Text="{Binding SnapshotId}"
-                                   FontWeight="SemiBold"
-                                   FontSize="13"
-                                   TextTrimming="CharacterEllipsis"
-                                   Foreground="{DynamicResource AppTextPrimary}" />
-                        <Border Grid.Column="1"
-                                IsVisible="{Binding Pinned}"
-                                Background="{DynamicResource AppAccentSubtleBg}"
-                                CornerRadius="4"
-                                Padding="6,1"
-                                VerticalAlignment="Center">
-                          <TextBlock Text="PINNED"
-                                     FontSize="10"
+                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+                      <StackPanel Grid.Column="0" Spacing="3" VerticalAlignment="Center">
+                        <StackPanel Orientation="Horizontal" Spacing="8">
+                          <TextBlock Text="{Binding DisplayTitle}"
                                      FontWeight="Bold"
-                                     Foreground="{DynamicResource AppAccentBrush}" />
-                        </Border>
-                      </Grid>
-                      <WrapPanel Orientation="Horizontal">
-                        <TextBlock Text="{Binding CreatedUtcDisplay}"
-                                   FontSize="11"
-                                   Margin="0,0,10,0"
+                                     FontSize="14"
+                                     Foreground="{DynamicResource AppTextPrimary}" />
+                          <Border IsVisible="{Binding Pinned}"
+                                  Background="{DynamicResource AppAccentSubtleBg}"
+                                  CornerRadius="4"
+                                  Padding="6,1"
+                                  ToolTip.Tip="Pinned save points are protected from automatic disk cleanup.">
+                            <TextBlock Text="PINNED"
+                                       FontSize="10"
+                                       FontWeight="Bold"
+                                       Foreground="{DynamicResource AppAccentBrush}" />
+                          </Border>
+                        </StackPanel>
+                        <StackPanel Orientation="Horizontal" Spacing="10">
+                          <TextBlock Text="{Binding CreatedUtcDisplay}"
+                                     FontSize="12"
+                                     Foreground="{DynamicResource AppTextMuted}" />
+                          <TextBlock Text="{Binding SizeSummary}"
+                                     FontSize="11"
+                                     Foreground="{DynamicResource AppAccentBrush}"
+                                     VerticalAlignment="Center" />
+                        </StackPanel>
+                        <TextBlock Text="{Binding SnapshotId}"
+                                   FontSize="10"
+                                   FontFamily="Consolas, monospace"
                                    Foreground="{DynamicResource AppTextMuted}" />
-                        <TextBlock Text="{Binding LabelDisplay}"
-                                   FontSize="11"
-                                   Margin="0,0,10,0"
-                                   Foreground="{DynamicResource AppTextMuted}" />
-                        <TextBlock Text="{Binding SizeSummary}"
-                                   FontSize="11"
-                                   Foreground="{DynamicResource AppAccentBrush}" />
-                      </WrapPanel>
-                      <StackPanel Orientation="Horizontal" Spacing="6">
+                      </StackPanel>
+
+                      <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
                         <Button Classes="pill"
-                                Content="Diff"
+                                Content="Compare"
                                 Command="{Binding #Root.((vm:DashboardViewModel)DataContext).OpenSnapshotDiffCommand}"
-                                CommandParameter="{Binding}" />
+                                CommandParameter="{Binding}"
+                                ToolTip.Tip="Compare this save point against the previous one to see what changed. 100% read-only." />
                         <Button Classes="pill"
                                 Content="Restore"
                                 Command="{Binding #Root.((vm:DashboardViewModel)DataContext).OpenSnapshotRestoreCommand}"
-                                CommandParameter="{Binding}" />
+                                CommandParameter="{Binding}"
+                                ToolTip.Tip="Opens this save point in Restore &amp; Sandbox to preview changes first. Nothing is modified until you click Apply Restore (which auto-saves an Undo backup)." />
                         <Button Classes="pill"
                                 Content="Sandbox"
                                 Command="{Binding #Root.((vm:DashboardViewModel)DataContext).OpenSnapshotSandboxCommand}"
-                                CommandParameter="{Binding}" />
+                                CommandParameter="{Binding}"
+                                ToolTip.Tip="Tests this save point inside a disposable Windows Sandbox VM. 100% safe — never touches your real PC." />
                       </StackPanel>
-                    </StackPanel>
+                    </Grid>
                   </Border>
                 </DataTemplate>
               </ItemsControl.ItemTemplate>
@@ -248,11 +370,11 @@
           </StackPanel>
         </Border>
 
-        <!-- Right Column: Adapter Catalog Summary + Quick Launch -->
+        <!-- Right Column: Tracked Apps Summary + Quick Launch -->
         <StackPanel Grid.Column="1" Spacing="16">
           <Border Classes="card">
             <StackPanel Spacing="12">
-              <TextBlock Text="Adapter Catalog Summary"
+              <TextBlock Text="Tracked Apps Summary"
                          FontSize="16"
                          FontWeight="SemiBold"
                          Foreground="{DynamicResource AppTextPrimary}" />
@@ -265,7 +387,7 @@
                 </Border>
                 <Border Grid.Column="1" Background="{DynamicResource AppSurfaceBg}" BorderBrush="{DynamicResource AppBorderBrush}" BorderThickness="1" CornerRadius="8" Padding="10">
                   <StackPanel Spacing="2">
-                    <TextBlock Text="System" FontSize="11" Foreground="{DynamicResource AppTextMuted}" />
+                    <TextBlock Text="Windows" FontSize="11" Foreground="{DynamicResource AppTextMuted}" />
                     <TextBlock Text="{Binding SystemAdaptersCount}" FontSize="20" FontWeight="Bold" Foreground="{DynamicResource AppSuccessFg}" />
                   </StackPanel>
                 </Border>
@@ -277,9 +399,10 @@
                 </Border>
               </Grid>
               <Button Classes="secondary"
-                      Content="Browse Workstation Adapters"
+                      Content="Browse Tracked Apps"
                       Command="{Binding OpenWorkstationCommand}"
-                      HorizontalAlignment="Stretch" />
+                      HorizontalAlignment="Stretch"
+                      ToolTip.Tip="Open Tracked Apps to search, filter, and inspect every app and Windows setting AppCapsule backs up." />
             </StackPanel>
           </Border>
 
@@ -292,26 +415,28 @@
               <Button Classes="secondary"
                       Command="{Binding OpenRescueLearnCommand}"
                       HorizontalAlignment="Stretch"
-                      HorizontalContentAlignment="Left">
-                <Grid ColumnDefinitions="Auto,*" ColumnSpacing="10">
-                  <PathIcon Grid.Column="0" Data="{StaticResource IconRescue}" Width="16" Height="16" VerticalAlignment="Center" Foreground="{DynamicResource AppWarningFg}" />
-                  <StackPanel Grid.Column="1" Spacing="2">
-                    <TextBlock Text="Dead-SSD Rescue &amp; Learn Recorder" FontWeight="SemiBold" TextWrapping="Wrap" />
-                    <TextBlock Text="Inspect offline Windows drives or synthesize YAML adapters" FontSize="11" TextWrapping="Wrap" Foreground="{DynamicResource AppTextMuted}" />
+                      HorizontalContentAlignment="Left"
+                      ToolTip.Tip="Recover settings from an old dead Windows drive (read-only) or teach AppCapsule a new app.">
+                <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
+                  <PathIcon Data="{StaticResource IconRescue}" Width="16" Height="16" Foreground="{DynamicResource AppWarningFg}" />
+                  <StackPanel Spacing="1">
+                    <TextBlock Text="Dead-PC Rescue &amp; Learn" FontWeight="SemiBold" />
+                    <TextBlock Text="Recover an offline drive or teach AppCapsule a new app" FontSize="11" Foreground="{DynamicResource AppTextMuted}" TextWrapping="Wrap" />
                   </StackPanel>
-                </Grid>
+                </StackPanel>
               </Button>
               <Button Classes="secondary"
                       Command="{Binding OpenScheduleCommand}"
                       HorizontalAlignment="Stretch"
-                      HorizontalContentAlignment="Left">
-                <Grid ColumnDefinitions="Auto,*" ColumnSpacing="10">
-                  <PathIcon Grid.Column="0" Data="{StaticResource IconSchedule}" Width="16" Height="16" VerticalAlignment="Center" Foreground="{DynamicResource AppSuccessFg}" />
-                  <StackPanel Grid.Column="1" Spacing="2">
-                    <TextBlock Text="Task Scheduler Automation" FontWeight="SemiBold" TextWrapping="Wrap" />
-                    <TextBlock Text="Configure DriftCheck and AutoSnapshot intervals" FontSize="11" TextWrapping="Wrap" Foreground="{DynamicResource AppTextMuted}" />
+                      HorizontalContentAlignment="Left"
+                      ToolTip.Tip="Configure automatic daily or weekly backups and drift notifications in Windows Task Scheduler.">
+                <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
+                  <PathIcon Data="{StaticResource IconSchedule}" Width="16" Height="16" Foreground="{DynamicResource AppSuccessFg}" />
+                  <StackPanel Spacing="1">
+                    <TextBlock Text="Auto-Backups" FontWeight="SemiBold" />
+                    <TextBlock Text="Schedule unattended backups and drift checks" FontSize="11" Foreground="{DynamicResource AppTextMuted}" TextWrapping="Wrap" />
                   </StackPanel>
-                </Grid>
+                </StackPanel>
               </Button>
             </StackPanel>
           </Border>

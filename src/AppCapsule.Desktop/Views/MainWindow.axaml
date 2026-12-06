@@ -5,7 +5,7 @@
         x:Class="AppCapsule.Desktop.Views.MainWindow"
         x:DataType="vm:MainWindowViewModel"
         x:CompileBindings="True"
-        Title="AppCapsule — Workstation State &amp; Rescue Manager"
+        Title="AppCapsule — Workstation Backup &amp; Rescue Manager"
         Width="1280"
         Height="820"
         MinWidth="980"
@@ -62,7 +62,7 @@
                          FontSize="19"
                          FontWeight="Bold"
                          Foreground="{DynamicResource AppTextPrimary}" />
-              <TextBlock Text=".NET 10 • M4"
+              <TextBlock Text="PC State &amp; Rescue"
                          FontSize="11"
                          Foreground="{DynamicResource AppTextMuted}" />
             </StackPanel>
@@ -72,7 +72,8 @@
                   BorderBrush="{DynamicResource AppBorderBrush}"
                   BorderThickness="1"
                   CornerRadius="12"
-                  Padding="10,5">
+                  Padding="10,5"
+                  ToolTip.Tip="Shows whether Windows Sandbox dry-run testing and Administrator permissions are available on this PC. Read-only status indicator.">
             <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
               <Ellipse Width="7" Height="7" Fill="{DynamicResource AppSuccessFg}" VerticalAlignment="Center" />
               <TextBlock Text="{Binding CapabilityPillText}"
@@ -89,7 +90,8 @@
           <Button Classes="secondary"
                   Command="{Binding ToggleThemeCommand}"
                   HorizontalAlignment="Stretch"
-                  HorizontalContentAlignment="Left">
+                  HorizontalContentAlignment="Left"
+                  ToolTip.Tip="Switches the AppCapsule window between Dark and Light mode. Purely visual; does not touch your files or settings.">
             <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
               <PathIcon Data="{StaticResource IconTheme}" Width="15" Height="15" />
               <TextBlock Text="{Binding ThemeToggleLabel}" VerticalAlignment="Center" />
@@ -107,9 +109,9 @@
           </Border>
         </StackPanel>
 
-        <!-- Navigation Buttons -->
+        <!-- Plain-English 6-Screen Sidebar Navigation -->
         <StackPanel Spacing="6">
-          <TextBlock Text="WORKSPACE"
+          <TextBlock Text="YOUR SETUP"
                      FontSize="10"
                      FontWeight="SemiBold"
                      Foreground="{DynamicResource AppTextMuted}"
@@ -117,7 +119,8 @@
 
           <Button Classes="nav-btn"
                   Classes.active="{Binding IsDashboardActive}"
-                  Command="{Binding NavigateDashboardCommand}">
+                  Command="{Binding NavigateDashboardCommand}"
+                  ToolTip.Tip="Overview of your backups, disk space saved, recent save points, and Quick Start guide. Read-only view.">
             <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
               <PathIcon Data="{StaticResource IconDashboard}" Width="16" Height="16" />
               <TextBlock Text="Dashboard" VerticalAlignment="Center" />
@@ -126,19 +129,21 @@
 
           <Button Classes="nav-btn"
                   Classes.active="{Binding IsWorkstationActive}"
-                  Command="{Binding NavigateWorkstationCommand}">
+                  Command="{Binding NavigateWorkstationCommand}"
+                  ToolTip.Tip="See which apps and Windows settings AppCapsule tracks on this PC, filter by category, and inspect details.">
             <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
               <PathIcon Data="{StaticResource IconAdapters}" Width="16" Height="16" />
-              <TextBlock Text="Workstation &amp; Adapters" VerticalAlignment="Center" />
+              <TextBlock Text="Tracked Apps" VerticalAlignment="Center" />
             </StackPanel>
           </Button>
 
           <Button Classes="nav-btn"
                   Classes.active="{Binding IsSnapshotsActive}"
-                  Command="{Binding NavigateSnapshotsCommand}">
+                  Command="{Binding NavigateSnapshotsCommand}"
+                  ToolTip.Tip="Browse your saved backups, compare what changed between two dates, or export a portable backup file for a new PC.">
             <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
               <PathIcon Data="{StaticResource IconSnapshots}" Width="16" Height="16" />
-              <TextBlock Text="Snapshots &amp; Diff" VerticalAlignment="Center" />
+              <TextBlock Text="Save Points &amp; Export" VerticalAlignment="Center" />
             </StackPanel>
           </Button>
 
@@ -150,7 +155,8 @@
 
           <Button Classes="nav-btn"
                   Classes.active="{Binding IsRestoreWizardActive}"
-                  Command="{Binding NavigateRestoreWizardCommand}">
+                  Command="{Binding NavigateRestoreWizardCommand}"
+                  ToolTip.Tip="Preview a restore, test it safely inside Windows Sandbox first, or apply settings to this PC with automatic Undo protection.">
             <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
               <PathIcon Data="{StaticResource IconRestore}" Width="16" Height="16" />
               <TextBlock Text="Restore &amp; Sandbox" VerticalAlignment="Center" />
@@ -159,19 +165,21 @@
 
           <Button Classes="nav-btn"
                   Classes.active="{Binding IsRescueLearnActive}"
-                  Command="{Binding NavigateRescueLearnCommand}">
+                  Command="{Binding NavigateRescueLearnCommand}"
+                  ToolTip.Tip="Recover app settings from an unbootable Windows drive (read-only) or teach AppCapsule how to back up a new app.">
             <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
               <PathIcon Data="{StaticResource IconRescue}" Width="16" Height="16" />
-              <TextBlock Text="Rescue &amp; Learn Tools" VerticalAlignment="Center" />
+              <TextBlock Text="Dead-PC Rescue &amp; Learn" VerticalAlignment="Center" />
             </StackPanel>
           </Button>
 
           <Button Classes="nav-btn"
                   Classes.active="{Binding IsScheduleActive}"
-                  Command="{Binding NavigateScheduleCommand}">
+                  Command="{Binding NavigateScheduleCommand}"
+                  ToolTip.Tip="Turn automatic Windows Task Scheduler drift checks and unattended daily or weekly backups on or off.">
             <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
               <PathIcon Data="{StaticResource IconSchedule}" Width="16" Height="16" />
-              <TextBlock Text="Schedule &amp; Automation" VerticalAlignment="Center" />
+              <TextBlock Text="Auto-Backups" VerticalAlignment="Center" />
             </StackPanel>
           </Button>
         </StackPanel>
@@ -199,7 +207,8 @@
                   Content="Dismiss"
                   Classes="pill"
                   Command="{Binding DismissToastCommand}"
-                  Margin="12,0,0,0" />
+                  Margin="12,0,0,0"
+                  ToolTip.Tip="Close this notification banner." />
         </Grid>
       </Border>
 

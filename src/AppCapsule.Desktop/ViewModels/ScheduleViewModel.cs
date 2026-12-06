@@ -6,7 +6,7 @@ namespace AppCapsule.Desktop.ViewModels;
 
 /// <summary>
 /// 6th Desktop view model managing Windows Task Scheduler automation for
-/// <c>\AppCapsule\DriftCheck</c> and <c>\AppCapsule\AutoSnapshot</c> with quick interval preset chips (Spec Â§8.9).
+/// <c>\AppCapsule\DriftCheck</c> and <c>\AppCapsule\AutoSnapshot</c> with quick interval preset chips (Spec §8.9).
 /// </summary>
 public sealed partial class ScheduleViewModel : ViewModelBase
 {

@@ -7,14 +7,14 @@ using CommunityToolkit.Mvvm.Input;
 namespace AppCapsule.Desktop.ViewModels;
 
 /// <summary>
-/// Rescue &amp; Learn Tools view model driving Wedge B offline dead-SSD inspection/report export
-/// with folder browse buttons and dual-mode Learn App recording (Standard FSW vs Elevated ETW)
-/// with YAML draft preview (Spec Â§8.9).
+/// Dead-PC Rescue &amp; Learn App view model driving Wedge B offline drive inspection/report export,
+/// dual-mode Learn App recording, YAML draft preview, and one-click Save to My Adapters (Spec §8.9).
 /// </summary>
 public sealed partial class RescueLearnViewModel : ViewModelBase
 {
     private readonly IDesktopVaultService _vaultService;
     private readonly IDesktopPlatformBridge _platformBridge;
+    private readonly Func<Task>? _onCustomAdapterSaved;
 
     public ObservableCollection<string> DiscoveredUsers { get; } = [];
     public ObservableCollection<string> RecoverableAdapters { get; } = [];
@@ -46,33 +46,34 @@ public sealed partial class RescueLearnViewModel : ViewModelBase
     private bool _useElevatedEtw;
 
     [ObservableProperty]
-    private string _learnModeSummary = "Standard Mode (Non-Elevated FileSystemWatcher + HKCU diff)";
+    private string _learnModeSummary = "Standard Recorder (No Admin Needed)";
 
     [ObservableProperty]
-    private string _draftYamlPreview = "# Click 'Synthesize / Record Draft' to generate a validated YAML adapter preview.";
+    private string _draftYamlPreview = "# Click 'Record & Generate Rule' to create a validated YAML adapter preview.";
 
     public RescueLearnViewModel(
         IDesktopVaultService vaultService,
-        IDesktopPlatformBridge platformBridge)
+        IDesktopPlatformBridge platformBridge,
+        Func<Task>? onCustomAdapterSaved = null)
     {
         ArgumentNullException.ThrowIfNull(vaultService);
         ArgumentNullException.ThrowIfNull(platformBridge);
         _vaultService = vaultService;
         _platformBridge = platformBridge;
+        _onCustomAdapterSaved = onCustomAdapterSaved;
     }
 
     partial void OnUseElevatedEtwChanged(bool value)
     {
         LearnModeSummary = value
-            ? "Elevated Deep Trace Mode (Kernel ETW via --elevated-worker named pipe)"
-            : "Standard Mode (Non-Elevated FileSystemWatcher + HKCU diff)";
+            ? "Deep System Recorder (Admin / Kernel ETW)"
+            : "Standard Recorder (No Admin Needed)";
     }
 
     [RelayCommand]
     public Task BrowseSourceRootAsync(CancellationToken ct = default) => RunSafeAsync(async token =>
     {
-        var picked = await _platformBridge.PickFolderAsync("Select Offline Windows Drive or User Root", SourceRoot, token)
-            ;
+        var picked = await _platformBridge.PickFolderAsync("Select Offline Windows Drive or User Root", SourceRoot, token);
         if (!string.IsNullOrWhiteSpace(picked))
         {
             SourceRoot = picked;
@@ -82,8 +83,7 @@ public sealed partial class RescueLearnViewModel : ViewModelBase
     [RelayCommand]
     public Task BrowseRescueOutputDirectoryAsync(CancellationToken ct = default) => RunSafeAsync(async token =>
     {
-        var picked = await _platformBridge.PickFolderAsync("Select Rescue Report Output Folder", RescueOutputDirectory, token)
-            ;
+        var picked = await _platformBridge.PickFolderAsync("Select Rescue Report Output Folder", RescueOutputDirectory, token);
         if (!string.IsNullOrWhiteSpace(picked))
         {
             RescueOutputDirectory = picked;
@@ -121,7 +121,7 @@ public sealed partial class RescueLearnViewModel : ViewModelBase
         RescueAccessWarning = preview.AccessWarning;
         StatusMessage = !string.IsNullOrWhiteSpace(preview.AccessWarning)
             ? preview.AccessWarning
-            : $"Found {DiscoveredUsers.Count} user(s) and {RecoverableAdapters.Count} recoverable adapter(s).";
+            : $"Found {DiscoveredUsers.Count} user(s) and {RecoverableAdapters.Count} recoverable app(s).";
     }, ct);
 
     [RelayCommand]
@@ -173,5 +173,22 @@ public sealed partial class RescueLearnViewModel : ViewModelBase
         StatusMessage = draft.Validation.IsValid
             ? $"Generated valid draft adapter '{draft.Manifest.Id}' ({draft.Manifest.Items.Count} item(s), {draft.FilteredNoiseCount} noise event(s) filtered)."
             : $"Draft adapter '{draft.Manifest.Id}' has {draft.Validation.Errors.Count} validation warning(s).";
+    }, ct);
+
+    [RelayCommand]
+    public Task SaveCustomAdapterAsync(CancellationToken ct = default) => RunSafeAsync(async token =>
+    {
+        var result = await _vaultService.SaveCustomAdapterAsync(LearnAppName, DraftYamlPreview, token);
+        StatusMessage = result.Message;
+        if (!result.Succeeded)
+        {
+            ErrorMessage = result.Message;
+            return;
+        }
+
+        if (_onCustomAdapterSaved is not null)
+        {
+            await _onCustomAdapterSaved();
+        }
     }, ct);
 }

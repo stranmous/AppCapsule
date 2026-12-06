@@ -8,7 +8,7 @@ namespace AppCapsule.Desktop.ViewModels;
 
 /// <summary>
 /// Interactive Workstation &amp; Adapters view model with category filter chips, channel filter,
-/// search box, profile selector (with Default Workstation fallback), and master-detail inspector (Spec Â§8.9).
+/// search box, profile selector (with Default Workstation fallback), and master-detail inspector (Spec §8.9).
 /// </summary>
 public sealed partial class WorkstationViewModel : ViewModelBase
 {
