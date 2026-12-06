@@ -8,7 +8,8 @@ namespace AppCapsule.Desktop.ViewModels;
 
 /// <summary>
 /// Rescue &amp; Learn Tools view model driving Wedge B offline dead-SSD inspection/report export
-/// and dual-mode Learn App recording (Standard FSW vs Elevated ETW) with YAML draft preview (Spec §8.9).
+/// with folder browse buttons and dual-mode Learn App recording (Standard FSW vs Elevated ETW)
+/// with YAML draft preview (Spec §8.9).
 /// </summary>
 public sealed partial class RescueLearnViewModel : ViewModelBase
 {
@@ -68,7 +69,29 @@ public sealed partial class RescueLearnViewModel : ViewModelBase
     }
 
     [RelayCommand]
-    public async Task InspectOfflineDriveAsync(CancellationToken ct = default)
+    public Task BrowseSourceRootAsync(CancellationToken ct = default) => RunSafeAsync(async token =>
+    {
+        var picked = await _platformBridge.PickFolderAsync("Select Offline Windows Drive or User Root", SourceRoot, token)
+            .ConfigureAwait(false);
+        if (!string.IsNullOrWhiteSpace(picked))
+        {
+            SourceRoot = picked;
+        }
+    }, ct);
+
+    [RelayCommand]
+    public Task BrowseRescueOutputDirectoryAsync(CancellationToken ct = default) => RunSafeAsync(async token =>
+    {
+        var picked = await _platformBridge.PickFolderAsync("Select Rescue Report Output Folder", RescueOutputDirectory, token)
+            .ConfigureAwait(false);
+        if (!string.IsNullOrWhiteSpace(picked))
+        {
+            RescueOutputDirectory = picked;
+        }
+    }, ct);
+
+    [RelayCommand]
+    public Task InspectOfflineDriveAsync(CancellationToken ct = default) => RunSafeAsync(async token =>
     {
         if (string.IsNullOrWhiteSpace(SourceRoot))
         {
@@ -76,41 +99,33 @@ public sealed partial class RescueLearnViewModel : ViewModelBase
             return;
         }
 
-        IsBusy = true;
-        try
+        var preview = await _vaultService.InspectOfflineDriveAsync(
+            SourceRoot.Trim(),
+            string.IsNullOrWhiteSpace(OriginalSystemDrive) ? "C:" : OriginalSystemDrive.Trim(),
+            token).ConfigureAwait(false);
+
+        DiscoveredUsers.Clear();
+        foreach (var user in preview.DiscoveredUsers)
         {
-            var preview = await _vaultService.InspectOfflineDriveAsync(
-                SourceRoot.Trim(),
-                string.IsNullOrWhiteSpace(OriginalSystemDrive) ? "C:" : OriginalSystemDrive.Trim(),
-                ct).ConfigureAwait(false);
-
-            DiscoveredUsers.Clear();
-            foreach (var user in preview.DiscoveredUsers)
-            {
-                DiscoveredUsers.Add(user);
-            }
-
-            SelectedRescueUser = DiscoveredUsers.FirstOrDefault();
-
-            RecoverableAdapters.Clear();
-            foreach (var adapterId in preview.RecoverableAdapterIds)
-            {
-                RecoverableAdapters.Add(adapterId);
-            }
-
-            RescueAccessWarning = preview.AccessWarning;
-            StatusMessage = !string.IsNullOrWhiteSpace(preview.AccessWarning)
-                ? preview.AccessWarning
-                : $"Found {DiscoveredUsers.Count} user(s) and {RecoverableAdapters.Count} recoverable adapter(s).";
+            DiscoveredUsers.Add(user);
         }
-        finally
+
+        SelectedRescueUser = DiscoveredUsers.FirstOrDefault();
+
+        RecoverableAdapters.Clear();
+        foreach (var adapterId in preview.RecoverableAdapterIds)
         {
-            IsBusy = false;
+            RecoverableAdapters.Add(adapterId);
         }
-    }
+
+        RescueAccessWarning = preview.AccessWarning;
+        StatusMessage = !string.IsNullOrWhiteSpace(preview.AccessWarning)
+            ? preview.AccessWarning
+            : $"Found {DiscoveredUsers.Count} user(s) and {RecoverableAdapters.Count} recoverable adapter(s).";
+    }, ct);
 
     [RelayCommand]
-    public async Task ExportRescueReportAsync(CancellationToken ct = default)
+    public Task ExportRescueReportAsync(CancellationToken ct = default) => RunSafeAsync(async token =>
     {
         if (string.IsNullOrWhiteSpace(SourceRoot) || string.IsNullOrWhiteSpace(SelectedRescueUser))
         {
@@ -122,25 +137,21 @@ public sealed partial class RescueLearnViewModel : ViewModelBase
             ? Path.Combine(Path.GetTempPath(), "AppCapsule-Rescue-Report")
             : RescueOutputDirectory.Trim();
 
-        IsBusy = true;
-        try
+        var result = await _vaultService.ExportRescueReportAsync(
+            SourceRoot.Trim(),
+            SelectedRescueUser,
+            string.IsNullOrWhiteSpace(OriginalSystemDrive) ? "C:" : OriginalSystemDrive.Trim(),
+            outDir,
+            token).ConfigureAwait(false);
+        StatusMessage = result.Message;
+        if (!result.Succeeded)
         {
-            var result = await _vaultService.ExportRescueReportAsync(
-                SourceRoot.Trim(),
-                SelectedRescueUser,
-                string.IsNullOrWhiteSpace(OriginalSystemDrive) ? "C:" : OriginalSystemDrive.Trim(),
-                outDir,
-                ct).ConfigureAwait(false);
-            StatusMessage = result.Message;
+            ErrorMessage = result.Message;
         }
-        finally
-        {
-            IsBusy = false;
-        }
-    }
+    }, ct);
 
     [RelayCommand]
-    public async Task RunLearnRecorderAsync(CancellationToken ct = default)
+    public Task RunLearnRecorderAsync(CancellationToken ct = default) => RunSafeAsync(async token =>
     {
         if (string.IsNullOrWhiteSpace(LearnAppName))
         {
@@ -148,27 +159,19 @@ public sealed partial class RescueLearnViewModel : ViewModelBase
             return;
         }
 
-        IsBusy = true;
-        try
-        {
-            var mode = UseElevatedEtw
-                ? LearnRecordingMode.ElevatedKernelEtw
-                : LearnRecordingMode.StandardFileSystemWatcher;
+        var mode = UseElevatedEtw
+            ? LearnRecordingMode.ElevatedKernelEtw
+            : LearnRecordingMode.StandardFileSystemWatcher;
 
-            var draft = await _platformBridge.RunLearnSessionAsync(
-                LearnAppName.Trim(),
-                string.IsNullOrWhiteSpace(LearnExecutablePath) ? null : LearnExecutablePath.Trim(),
-                mode,
-                ct).ConfigureAwait(false);
+        var draft = await _platformBridge.RunLearnSessionAsync(
+            LearnAppName.Trim(),
+            string.IsNullOrWhiteSpace(LearnExecutablePath) ? null : LearnExecutablePath.Trim(),
+            mode,
+            token).ConfigureAwait(false);
 
-            DraftYamlPreview = draft.YamlText;
-            StatusMessage = draft.Validation.IsValid
-                ? $"Generated valid draft adapter '{draft.Manifest.Id}' ({draft.Manifest.Items.Count} item(s), {draft.FilteredNoiseCount} noise event(s) filtered)."
-                : $"Draft adapter '{draft.Manifest.Id}' has {draft.Validation.Errors.Count} validation warning(s).";
-        }
-        finally
-        {
-            IsBusy = false;
-        }
-    }
+        DraftYamlPreview = draft.YamlText;
+        StatusMessage = draft.Validation.IsValid
+            ? $"Generated valid draft adapter '{draft.Manifest.Id}' ({draft.Manifest.Items.Count} item(s), {draft.FilteredNoiseCount} noise event(s) filtered)."
+            : $"Draft adapter '{draft.Manifest.Id}' has {draft.Validation.Errors.Count} validation warning(s).";
+    }, ct);
 }

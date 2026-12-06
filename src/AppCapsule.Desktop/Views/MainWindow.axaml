@@ -5,11 +5,13 @@
         x:Class="AppCapsule.Desktop.Views.MainWindow"
         x:DataType="vm:MainWindowViewModel"
         x:CompileBindings="True"
+        Background="{DynamicResource AppSurfaceBg}"
+        Foreground="{DynamicResource AppTextPrimary}"
         Title="AppCapsule — Workstation Time Machine &amp; Rescue"
-        Width="1180"
-        Height="760"
-        MinWidth="920"
-        MinHeight="620">
+        Width="1220"
+        Height="780"
+        MinWidth="940"
+        MinHeight="640">
   <Window.DataTemplates>
     <DataTemplate DataType="{x:Type vm:DashboardViewModel}">
       <views:DashboardView />
@@ -26,28 +28,41 @@
     <DataTemplate DataType="{x:Type vm:RescueLearnViewModel}">
       <views:RescueLearnView />
     </DataTemplate>
+    <DataTemplate DataType="{x:Type vm:ScheduleViewModel}">
+      <views:ScheduleView />
+    </DataTemplate>
   </Window.DataTemplates>
 
-  <Grid ColumnDefinitions="230,*" RowDefinitions="*,Auto">
-    <Border Grid.Column="0" Grid.Row="0" Background="#161B26" BorderBrush="#2A3244" BorderThickness="0,0,1,0" Padding="16">
-      <StackPanel Spacing="8">
-        <TextBlock Text="AppCapsule" FontSize="20" FontWeight="Bold" Foreground="#F8FAFC" Margin="4,4,4,12" />
-        <Button Content="Dashboard" Command="{Binding NavigateDashboardCommand}" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Padding="12,10" />
-        <Button Content="Workstation &amp; Adapters" Command="{Binding NavigateWorkstationCommand}" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Padding="12,10" />
-        <Button Content="Snapshots &amp; Diff" Command="{Binding NavigateSnapshotsCommand}" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Padding="12,10" />
-        <Button Content="Restore &amp; Sandbox" Command="{Binding NavigateRestoreWizardCommand}" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Padding="12,10" />
-        <Button Content="Rescue &amp; Learn Tools" Command="{Binding NavigateRescueLearnCommand}" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Padding="12,10" />
-      </StackPanel>
+  <Grid ColumnDefinitions="240,*" RowDefinitions="*,Auto">
+    <Border Grid.Column="0" Grid.Row="0" Background="{DynamicResource AppSidebarBg}" BorderBrush="{DynamicResource AppBorderBrush}" BorderThickness="0,0,1,0" Padding="16">
+      <DockPanel LastChildFill="False">
+        <StackPanel DockPanel.Dock="Top" Spacing="6">
+          <TextBlock Text="AppCapsule" FontSize="20" FontWeight="Bold" Foreground="{DynamicResource AppTextPrimary}" Margin="4,4,4,12" />
+          <Button Content="Dashboard" Classes="nav-btn" Classes.active="{Binding IsDashboardActive}" Command="{Binding NavigateDashboardCommand}" />
+          <Button Content="Workstation &amp; Adapters" Classes="nav-btn" Classes.active="{Binding IsWorkstationActive}" Command="{Binding NavigateWorkstationCommand}" />
+          <Button Content="Snapshots &amp; Diff" Classes="nav-btn" Classes.active="{Binding IsSnapshotsActive}" Command="{Binding NavigateSnapshotsCommand}" />
+          <Button Content="Restore &amp; Sandbox" Classes="nav-btn" Classes.active="{Binding IsRestoreWizardActive}" Command="{Binding NavigateRestoreWizardCommand}" />
+          <Button Content="Rescue &amp; Learn Tools" Classes="nav-btn" Classes.active="{Binding IsRescueLearnActive}" Command="{Binding NavigateRescueLearnCommand}" />
+          <Button Content="Schedule &amp; Automation" Classes="nav-btn" Classes.active="{Binding IsScheduleActive}" Command="{Binding NavigateScheduleCommand}" />
+        </StackPanel>
+
+        <Button DockPanel.Dock="Bottom"
+                Content="{Binding ThemeToggleLabel}"
+                Command="{Binding ToggleThemeCommand}"
+                HorizontalAlignment="Stretch"
+                HorizontalContentAlignment="Center"
+                Padding="10,8" />
+      </DockPanel>
     </Border>
 
-    <ScrollViewer Grid.Column="1" Grid.Row="0" Padding="24">
+    <ScrollViewer Grid.Column="1" Grid.Row="0" Padding="24" Background="{DynamicResource AppSurfaceBg}">
       <ContentControl Content="{Binding CurrentView}" />
     </ScrollViewer>
 
-    <Border Grid.Column="0" Grid.ColumnSpan="2" Grid.Row="1" Background="#111622" BorderBrush="#2A3244" BorderThickness="0,1,0,0" Padding="14,8">
+    <Border Grid.Column="0" Grid.ColumnSpan="2" Grid.Row="1" Background="{DynamicResource AppStatusBarBg}" BorderBrush="{DynamicResource AppBorderBrush}" BorderThickness="0,1,0,0" Padding="14,8">
       <DockPanel>
-        <TextBlock DockPanel.Dock="Left" Text="{Binding PlatformBanner}" Foreground="#94A3B8" FontSize="12" />
-        <TextBlock DockPanel.Dock="Right" Text="{Binding StatusMessage}" Foreground="#38BDF8" FontSize="12" HorizontalAlignment="Right" />
+        <TextBlock DockPanel.Dock="Left" Text="{Binding PlatformBanner}" Foreground="{DynamicResource AppTextMuted}" FontSize="12" />
+        <TextBlock DockPanel.Dock="Right" Text="{Binding StatusMessage}" Foreground="{DynamicResource AppAccentBrush}" FontSize="12" HorizontalAlignment="Right" />
       </DockPanel>
     </Border>
   </Grid>

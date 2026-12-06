@@ -246,6 +246,9 @@ public sealed class DesktopViewModelsTests
             return Task.CompletedTask;
         }
 
+        public Task<DesktopOperationStatus> ExportSnapshotAsync(DesktopSnapshotExportRequest request, CancellationToken ct = default) =>
+            Task.FromResult(new DesktopOperationStatus(true, "Exported."));
+
         public Task<VaultGcResult> PreviewGarbageCollectionAsync(VaultGcOptions options, CancellationToken ct = default) =>
             Task.FromResult(new VaultGcResult
             {

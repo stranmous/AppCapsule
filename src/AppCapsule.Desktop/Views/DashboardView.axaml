@@ -5,32 +5,37 @@
              x:DataType="vm:DashboardViewModel"
              x:CompileBindings="True">
   <StackPanel Spacing="16">
-    <TextBlock Text="Dashboard" FontSize="24" FontWeight="SemiBold" />
+    <TextBlock Text="Dashboard" FontSize="24" FontWeight="SemiBold" Foreground="{DynamicResource AppTextPrimary}" />
+    <ProgressBar IsIndeterminate="True" IsVisible="{Binding IsBusy}" Height="4" />
+
+    <Border IsVisible="{Binding HasError}" Background="{DynamicResource AppDangerBg}" CornerRadius="6" Padding="10">
+      <TextBlock Text="{Binding ErrorMessage}" Foreground="{DynamicResource AppDangerFg}" FontSize="12" TextWrapping="Wrap" />
+    </Border>
 
     <WrapPanel Orientation="Horizontal">
-      <Border Background="#1E293B" CornerRadius="8" Padding="16" Margin="0,0,12,12" MinWidth="210">
+      <Border Background="{DynamicResource AppCardBg}" BorderBrush="{DynamicResource AppBorderBrush}" BorderThickness="1" CornerRadius="8" Padding="16" Margin="0,0,12,12" MinWidth="210">
         <StackPanel Spacing="4">
-          <TextBlock Text="Active Profile" Foreground="#94A3B8" FontSize="12" />
-          <TextBlock Text="{Binding ActiveProfile}" FontSize="18" FontWeight="Bold" />
+          <TextBlock Text="Active Profile" Foreground="{DynamicResource AppTextMuted}" FontSize="12" />
+          <TextBlock Text="{Binding ActiveProfile}" FontSize="18" FontWeight="Bold" Foreground="{DynamicResource AppTextPrimary}" />
         </StackPanel>
       </Border>
-      <Border Background="#1E293B" CornerRadius="8" Padding="16" Margin="0,0,12,12" MinWidth="210">
+      <Border Background="{DynamicResource AppCardBg}" BorderBrush="{DynamicResource AppBorderBrush}" BorderThickness="1" CornerRadius="8" Padding="16" Margin="0,0,12,12" MinWidth="210">
         <StackPanel Spacing="4">
-          <TextBlock Text="Last Snapshot" Foreground="#94A3B8" FontSize="12" />
-          <TextBlock Text="{Binding LastSnapshotDisplay}" FontSize="16" FontWeight="SemiBold" />
-          <TextBlock Text="{Binding LastSnapshotId}" Foreground="#64748B" FontSize="11" />
+          <TextBlock Text="Last Snapshot" Foreground="{DynamicResource AppTextMuted}" FontSize="12" />
+          <TextBlock Text="{Binding LastSnapshotDisplay}" FontSize="16" FontWeight="SemiBold" Foreground="{DynamicResource AppTextPrimary}" />
+          <TextBlock Text="{Binding LastSnapshotId}" Foreground="{DynamicResource AppTextMuted}" FontSize="11" />
         </StackPanel>
       </Border>
-      <Border Background="#1E293B" CornerRadius="8" Padding="16" Margin="0,0,12,12" MinWidth="210">
+      <Border Background="{DynamicResource AppCardBg}" BorderBrush="{DynamicResource AppBorderBrush}" BorderThickness="1" CornerRadius="8" Padding="16" Margin="0,0,12,12" MinWidth="210">
         <StackPanel Spacing="4">
-          <TextBlock Text="CAS Deduplication" Foreground="#94A3B8" FontSize="12" />
-          <TextBlock Text="{Binding DeduplicationRatioDisplay}" FontSize="22" FontWeight="Bold" Foreground="#38BDF8" />
+          <TextBlock Text="CAS Deduplication" Foreground="{DynamicResource AppTextMuted}" FontSize="12" />
+          <TextBlock Text="{Binding DeduplicationRatioDisplay}" FontSize="22" FontWeight="Bold" Foreground="{DynamicResource AppAccentBrush}" />
         </StackPanel>
       </Border>
-      <Border Background="#1E293B" CornerRadius="8" Padding="16" Margin="0,0,12,12" MinWidth="210">
+      <Border Background="{DynamicResource AppCardBg}" BorderBrush="{DynamicResource AppBorderBrush}" BorderThickness="1" CornerRadius="8" Padding="16" Margin="0,0,12,12" MinWidth="210">
         <StackPanel Spacing="4">
-          <TextBlock Text="Live Drift Status" Foreground="#94A3B8" FontSize="12" />
-          <TextBlock Text="{Binding DriftBadgeText}" FontSize="15" FontWeight="SemiBold" Foreground="#F59E0B" />
+          <TextBlock Text="Live Drift Status" Foreground="{DynamicResource AppTextMuted}" FontSize="12" />
+          <TextBlock Text="{Binding DriftBadgeText}" FontSize="15" FontWeight="SemiBold" Foreground="{DynamicResource AppWarningFg}" />
         </StackPanel>
       </Border>
     </WrapPanel>
@@ -41,6 +46,6 @@
       <Button Content="Quick Capture" Command="{Binding QuickCaptureCommand}" Padding="14,8" />
     </StackPanel>
 
-    <TextBlock Text="{Binding StatusMessage}" Foreground="#94A3B8" FontSize="12" />
+    <TextBlock Text="{Binding StatusMessage}" Foreground="{DynamicResource AppTextMuted}" FontSize="12" />
   </StackPanel>
 </UserControl>

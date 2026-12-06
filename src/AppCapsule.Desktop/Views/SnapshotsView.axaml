@@ -1,36 +1,52 @@
 <UserControl xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:vm="using:AppCapsule.Desktop.ViewModels"
-             xmlns:vault="using:AppCapsule.Core.Vault"
              xmlns:svc="using:AppCapsule.Desktop.Services"
              x:Class="AppCapsule.Desktop.Views.SnapshotsView"
              x:DataType="vm:SnapshotsViewModel"
              x:CompileBindings="True">
   <StackPanel Spacing="14">
-    <TextBlock Text="Snapshots &amp; Semantic Diff" FontSize="24" FontWeight="SemiBold" />
+    <TextBlock Text="Snapshots &amp; Semantic Diff" FontSize="24" FontWeight="SemiBold" Foreground="{DynamicResource AppTextPrimary}" />
+    <ProgressBar IsIndeterminate="True" IsVisible="{Binding IsBusy}" Height="4" />
 
-    <StackPanel Orientation="Horizontal" Spacing="10">
-      <Button Content="Refresh Timeline" Command="{Binding RefreshCommand}" Padding="12,6" />
-      <Button Content="Toggle Pin (Selected)" Command="{Binding TogglePinCommand}" Padding="12,6" />
-      <Button Content="Preview GC" Command="{Binding PreviewGcCommand}" Padding="12,6" />
-      <CheckBox Content="Include Noise Changes" IsChecked="{Binding IncludeNoise}" VerticalAlignment="Center" />
-      <Button Content="Compute Diff" Command="{Binding ComputeDiffCommand}" Padding="12,6" />
-    </StackPanel>
+    <Border IsVisible="{Binding HasError}" Background="{DynamicResource AppDangerBg}" CornerRadius="6" Padding="10">
+      <TextBlock Text="{Binding ErrorMessage}" Foreground="{DynamicResource AppDangerFg}" FontSize="12" TextWrapping="Wrap" />
+    </Border>
 
-    <Border Background="#1E293B" CornerRadius="6" Padding="12">
-      <TextBlock Text="{Binding GcPreviewSummary}" Foreground="#94A3B8" FontSize="12" TextWrapping="Wrap" />
+    <WrapPanel Orientation="Horizontal">
+      <Button Content="Refresh Timeline" Command="{Binding RefreshCommand}" Padding="12,6" Margin="0,0,8,6" />
+      <Button Content="Toggle Pin (Selected B)" Command="{Binding TogglePinCommand}" Padding="12,6" Margin="0,0,8,6" />
+      <Button Content="Preview GC" Command="{Binding PreviewGcCommand}" Padding="12,6" Margin="0,0,8,6" />
+      <CheckBox Content="Include Noise Changes" IsChecked="{Binding IncludeNoise}" VerticalAlignment="Center" Margin="0,0,12,6" />
+      <Button Content="Compute Diff" Command="{Binding ComputeDiffCommand}" Padding="12,6" Margin="0,0,0,6" />
+    </WrapPanel>
+
+    <Border Background="{DynamicResource AppCardBg}" BorderBrush="{DynamicResource AppBorderBrush}" BorderThickness="1" CornerRadius="6" Padding="12">
+      <TextBlock Text="{Binding GcPreviewSummary}" Foreground="{DynamicResource AppTextMuted}" FontSize="12" TextWrapping="Wrap" />
+    </Border>
+
+    <Border IsVisible="{Binding HasNoSnapshots}" Background="{DynamicResource AppCardBg}" BorderBrush="{DynamicResource AppBorderBrush}" BorderThickness="1" CornerRadius="6" Padding="14">
+      <TextBlock Text="No snapshots in this vault yet. Capture a workstation snapshot from the Dashboard or CLI." Foreground="{DynamicResource AppTextMuted}" />
     </Border>
 
     <Grid ColumnDefinitions="*,*" ColumnSpacing="12">
       <StackPanel Grid.Column="0" Spacing="4">
-        <TextBlock Text="Baseline Snapshot (A)" FontSize="12" Foreground="#94A3B8" />
-        <ListBox ItemsSource="{Binding Snapshots}" SelectedItem="{Binding SelectedSnapshotA}" Height="180">
+        <TextBlock Text="Baseline Snapshot (A)" FontSize="12" Foreground="{DynamicResource AppTextMuted}" />
+        <ListBox ItemsSource="{Binding TimelineItems}" SelectedItem="{Binding SelectedTimelineItemA}" Height="190">
           <ListBox.ItemTemplate>
-            <DataTemplate DataType="{x:Type vault:SnapshotRecord}">
-              <StackPanel Orientation="Horizontal" Spacing="8">
-                <TextBlock Text="{Binding SnapshotId}" FontWeight="SemiBold" />
-                <TextBlock Text="{Binding Kind}" Foreground="#38BDF8" />
-                <TextBlock Text="{Binding Pinned}" Foreground="#F59E0B" />
+            <DataTemplate DataType="{x:Type vm:SnapshotTimelineItem}">
+              <StackPanel Spacing="2" Margin="0,2">
+                <StackPanel Orientation="Horizontal" Spacing="6">
+                  <TextBlock Text="{Binding SnapshotId}" FontWeight="SemiBold" Foreground="{DynamicResource AppTextPrimary}" />
+                  <Border Background="{DynamicResource AppSubtleBg}" CornerRadius="4" Padding="6,1">
+                    <TextBlock Text="{Binding Kind}" FontSize="10" Foreground="{DynamicResource AppAccentBrush}" />
+                  </Border>
+                  <Border IsVisible="{Binding Pinned}" Background="{DynamicResource AppWarningBg}" CornerRadius="4" Padding="6,1">
+                    <TextBlock Text="PINNED" FontSize="10" FontWeight="Bold" Foreground="{DynamicResource AppWarningFg}" />
+                  </Border>
+                </StackPanel>
+                <TextBlock Text="{Binding CreatedUtcDisplay}" FontSize="11" Foreground="{DynamicResource AppTextMuted}" />
+                <TextBlock Text="{Binding LabelDisplay}" FontSize="11" Foreground="{DynamicResource AppTextMuted}" />
               </StackPanel>
             </DataTemplate>
           </ListBox.ItemTemplate>
@@ -38,14 +54,22 @@
       </StackPanel>
 
       <StackPanel Grid.Column="1" Spacing="4">
-        <TextBlock Text="Target Snapshot (B)" FontSize="12" Foreground="#94A3B8" />
-        <ListBox ItemsSource="{Binding Snapshots}" SelectedItem="{Binding SelectedSnapshotB}" Height="180">
+        <TextBlock Text="Target Snapshot (B)" FontSize="12" Foreground="{DynamicResource AppTextMuted}" />
+        <ListBox ItemsSource="{Binding TimelineItems}" SelectedItem="{Binding SelectedTimelineItemB}" Height="190">
           <ListBox.ItemTemplate>
-            <DataTemplate DataType="{x:Type vault:SnapshotRecord}">
-              <StackPanel Orientation="Horizontal" Spacing="8">
-                <TextBlock Text="{Binding SnapshotId}" FontWeight="SemiBold" />
-                <TextBlock Text="{Binding Kind}" Foreground="#38BDF8" />
-                <TextBlock Text="{Binding Pinned}" Foreground="#F59E0B" />
+            <DataTemplate DataType="{x:Type vm:SnapshotTimelineItem}">
+              <StackPanel Spacing="2" Margin="0,2">
+                <StackPanel Orientation="Horizontal" Spacing="6">
+                  <TextBlock Text="{Binding SnapshotId}" FontWeight="SemiBold" Foreground="{DynamicResource AppTextPrimary}" />
+                  <Border Background="{DynamicResource AppSubtleBg}" CornerRadius="4" Padding="6,1">
+                    <TextBlock Text="{Binding Kind}" FontSize="10" Foreground="{DynamicResource AppAccentBrush}" />
+                  </Border>
+                  <Border IsVisible="{Binding Pinned}" Background="{DynamicResource AppWarningBg}" CornerRadius="4" Padding="6,1">
+                    <TextBlock Text="PINNED" FontSize="10" FontWeight="Bold" Foreground="{DynamicResource AppWarningFg}" />
+                  </Border>
+                </StackPanel>
+                <TextBlock Text="{Binding CreatedUtcDisplay}" FontSize="11" Foreground="{DynamicResource AppTextMuted}" />
+                <TextBlock Text="{Binding SizeSummary}" FontSize="11" Foreground="{DynamicResource AppTextMuted}" />
               </StackPanel>
             </DataTemplate>
           </ListBox.ItemTemplate>
@@ -53,20 +77,56 @@
       </StackPanel>
     </Grid>
 
-    <TextBlock Text="Semantic Diff Results" FontSize="16" FontWeight="SemiBold" />
+    <Border Background="{DynamicResource AppCardBg}" BorderBrush="{DynamicResource AppBorderBrush}" BorderThickness="1" CornerRadius="8" Padding="14">
+      <StackPanel Spacing="10">
+        <TextBlock Text="Export Selected Snapshot (B)" FontSize="16" FontWeight="SemiBold" Foreground="{DynamicResource AppTextPrimary}" />
+        <WrapPanel Orientation="Horizontal">
+          <ComboBox ItemsSource="{Binding ExportFormats}" SelectedItem="{Binding SelectedExportFormat}" Width="140" Margin="0,0,8,6" />
+          <TextBox PlaceholderText="Output folder or .capsule file path..." Text="{Binding ExportOutputPath}" Width="280" Margin="0,0,8,6" />
+          <Button Content="Browse..." Command="{Binding BrowseExportPathCommand}" Padding="10,6" Margin="0,0,8,6" />
+          <Button Content="Export Snapshot" Command="{Binding ExportSelectedSnapshotCommand}" Padding="12,6" Margin="0,0,0,6" />
+        </WrapPanel>
+        <StackPanel Orientation="Horizontal" Spacing="10" IsVisible="{Binding IsCapsuleExportFormat}">
+          <CheckBox Content="Encrypt (.capsule APPCAP01)" IsChecked="{Binding ExportEncrypt}" VerticalAlignment="Center" />
+          <TextBox PlaceholderText="Passphrase (required when encrypted)" Text="{Binding ExportPassphrase}" PasswordChar="*" Width="260" IsEnabled="{Binding ExportEncrypt}" />
+        </StackPanel>
+      </StackPanel>
+    </Border>
+
+    <TextBlock Text="Semantic Diff Results" FontSize="16" FontWeight="SemiBold" Foreground="{DynamicResource AppTextPrimary}" />
+    <Border IsVisible="{Binding HasNoDiffRows}" Background="{DynamicResource AppCardBg}" BorderBrush="{DynamicResource AppBorderBrush}" BorderThickness="1" CornerRadius="6" Padding="12">
+      <TextBlock Text="No diff rows to display. Select two snapshots and click Compute Diff." Foreground="{DynamicResource AppTextMuted}" FontSize="12" />
+    </Border>
+
     <ItemsControl ItemsSource="{Binding DiffRows}">
       <ItemsControl.ItemTemplate>
         <DataTemplate DataType="{x:Type svc:DesktopDiffRow}">
-          <Border Background="#1E293B" CornerRadius="6" Padding="10" Margin="0,0,0,6">
-            <StackPanel Spacing="2">
-              <TextBlock Text="{Binding LogicalPath}" FontWeight="SemiBold" />
-              <TextBlock Text="{Binding Detail}" Foreground="#94A3B8" FontSize="12" />
-            </StackPanel>
+          <Border Background="{DynamicResource AppCardBg}" BorderBrush="{DynamicResource AppBorderBrush}" BorderThickness="1" CornerRadius="6" Padding="10" Margin="0,0,0,6">
+            <Grid ColumnDefinitions="Auto,*" ColumnSpacing="10">
+              <StackPanel Grid.Column="0" VerticalAlignment="Center">
+                <Border IsVisible="{Binding IsAdded}" Background="{DynamicResource AppSuccessBg}" CornerRadius="4" Padding="6,2">
+                  <TextBlock Text="{Binding BadgeText}" FontSize="10" FontWeight="Bold" Foreground="{DynamicResource AppSuccessFg}" />
+                </Border>
+                <Border IsVisible="{Binding IsModified}" Background="{DynamicResource AppWarningBg}" CornerRadius="4" Padding="6,2">
+                  <TextBlock Text="{Binding BadgeText}" FontSize="10" FontWeight="Bold" Foreground="{DynamicResource AppWarningFg}" />
+                </Border>
+                <Border IsVisible="{Binding IsRemoved}" Background="{DynamicResource AppDangerBg}" CornerRadius="4" Padding="6,2">
+                  <TextBlock Text="{Binding BadgeText}" FontSize="10" FontWeight="Bold" Foreground="{DynamicResource AppDangerFg}" />
+                </Border>
+                <Border IsVisible="{Binding IsNoise}" Background="{DynamicResource AppNoiseBg}" CornerRadius="4" Padding="6,2">
+                  <TextBlock Text="{Binding BadgeText}" FontSize="10" FontWeight="Bold" Foreground="{DynamicResource AppNoiseFg}" />
+                </Border>
+              </StackPanel>
+              <StackPanel Grid.Column="1" Spacing="2">
+                <TextBlock Text="{Binding LogicalPath}" FontWeight="SemiBold" Foreground="{DynamicResource AppTextPrimary}" />
+                <TextBlock Text="{Binding Detail}" Foreground="{DynamicResource AppTextMuted}" FontSize="12" />
+              </StackPanel>
+            </Grid>
           </Border>
         </DataTemplate>
       </ItemsControl.ItemTemplate>
     </ItemsControl>
 
-    <TextBlock Text="{Binding StatusMessage}" Foreground="#94A3B8" FontSize="12" />
+    <TextBlock Text="{Binding StatusMessage}" Foreground="{DynamicResource AppTextMuted}" FontSize="12" />
   </StackPanel>
 </UserControl>

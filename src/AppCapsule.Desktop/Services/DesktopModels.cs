@@ -13,7 +13,26 @@ public enum DesktopNavSection
     Workstation,
     Snapshots,
     RestoreWizard,
-    RescueLearn
+    RescueLearn,
+    Schedule
+}
+
+/// <summary>
+/// Export format supported from the Desktop Snapshots view.
+/// </summary>
+public enum DesktopExportFormat
+{
+    Capsule,
+    GitDir
+}
+
+/// <summary>
+/// Windows Task Scheduler automation task kinds managed by the Schedule &amp; Automation view.
+/// </summary>
+public enum DesktopScheduleTaskKind
+{
+    DriftCheck,
+    AutoSnapshot
 }
 
 public sealed record DesktopPlatformCapabilities(
@@ -58,7 +77,13 @@ public sealed record DesktopDiffRow(
     string LogicalPath,
     string ChangeKind,
     string Detail,
-    bool IsNoise);
+    bool IsNoise)
+{
+    public bool IsAdded => !IsNoise && string.Equals(ChangeKind, "Added", StringComparison.OrdinalIgnoreCase);
+    public bool IsModified => !IsNoise && string.Equals(ChangeKind, "Modified", StringComparison.OrdinalIgnoreCase);
+    public bool IsRemoved => !IsNoise && string.Equals(ChangeKind, "Removed", StringComparison.OrdinalIgnoreCase);
+    public string BadgeText => IsNoise ? "NOISE" : ChangeKind.ToUpperInvariant();
+}
 
 public sealed record DesktopVolumeRemapRow(
     string Alias,
@@ -84,3 +109,24 @@ public sealed record DesktopRescuePreview(
     IReadOnlyList<string> DiscoveredUsers,
     IReadOnlyList<string> RecoverableAdapterIds,
     string? AccessWarning);
+
+public sealed record DesktopSnapshotExportRequest(
+    string SnapshotId,
+    DesktopExportFormat Format,
+    string OutputPath,
+    bool Encrypt = false,
+    string? Passphrase = null);
+
+public sealed record DesktopScheduleRequest(
+    DesktopScheduleTaskKind Kind,
+    bool Enable,
+    int IntervalHours = 24,
+    string? ProfileName = null);
+
+public sealed record DesktopScheduleStatus(
+    string TaskName,
+    DesktopScheduleTaskKind Kind,
+    bool IsEnabled,
+    int IntervalHours,
+    string? ProfileName,
+    string StatusSummary);
