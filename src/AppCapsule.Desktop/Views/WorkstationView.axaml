@@ -1,0 +1,41 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:AppCapsule.Desktop.ViewModels"
+             xmlns:svc="using:AppCapsule.Desktop.Services"
+             x:Class="AppCapsule.Desktop.Views.WorkstationView"
+             x:DataType="vm:WorkstationViewModel"
+             x:CompileBindings="True">
+  <StackPanel Spacing="14">
+    <TextBlock Text="Workstation &amp; Adapters" FontSize="24" FontWeight="SemiBold" />
+
+    <WrapPanel Orientation="Horizontal">
+      <ComboBox ItemsSource="{Binding Profiles}" SelectedItem="{Binding SelectedProfile}" Width="200" Margin="0,0,10,8" />
+      <TextBox PlaceholderText="Search adapters..." Text="{Binding SearchQuery}" Width="240" Margin="0,0,10,8" />
+      <ComboBox ItemsSource="{Binding ChannelFilters}" SelectedItem="{Binding SelectedChannelFilter}" Width="140" Margin="0,0,10,8" />
+      <Button Content="Refresh" Command="{Binding RefreshCommand}" Padding="14,6" Margin="0,0,0,8" />
+    </WrapPanel>
+
+    <ItemsControl ItemsSource="{Binding FilteredAdapters}">
+      <ItemsControl.ItemTemplate>
+        <DataTemplate DataType="{x:Type svc:DesktopAdapterSummary}">
+          <Border Background="#1E293B" CornerRadius="6" Padding="12" Margin="0,0,0,8">
+            <Grid ColumnDefinitions="*,Auto,Auto">
+              <StackPanel Grid.Column="0" Spacing="2">
+                <TextBlock Text="{Binding Name}" FontWeight="SemiBold" FontSize="14" />
+                <TextBlock Text="{Binding Id}" Foreground="#94A3B8" FontSize="12" />
+              </StackPanel>
+              <Border Grid.Column="1" Background="#0F172A" CornerRadius="4" Padding="8,4" Margin="0,0,8,0" VerticalAlignment="Center">
+                <TextBlock Text="{Binding Channel}" FontSize="11" Foreground="#38BDF8" />
+              </Border>
+              <Border Grid.Column="2" Background="#0F172A" CornerRadius="4" Padding="8,4" VerticalAlignment="Center">
+                <TextBlock Text="{Binding SupportLevel}" FontSize="11" Foreground="#22C55E" />
+              </Border>
+            </Grid>
+          </Border>
+        </DataTemplate>
+      </ItemsControl.ItemTemplate>
+    </ItemsControl>
+
+    <TextBlock Text="{Binding StatusMessage}" Foreground="#94A3B8" FontSize="12" />
+  </StackPanel>
+</UserControl>

@@ -2,10 +2,12 @@
   <Folder Name="/src/">
     <Project Path="src/AppCapsule.Cli/AppCapsule.Cli.csproj" />
     <Project Path="src/AppCapsule.Core/AppCapsule.Core.csproj" />
+    <Project Path="src/AppCapsule.Desktop/AppCapsule.Desktop.csproj" />
     <Project Path="src/AppCapsule.Windows/AppCapsule.Windows.csproj" />
   </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/AppCapsule.Core.Tests/AppCapsule.Core.Tests.csproj" />
+    <Project Path="tests/AppCapsule.Desktop.Tests/AppCapsule.Desktop.Tests.csproj" />
     <Project Path="tests/AppCapsule.Windows.Tests/AppCapsule.Windows.Tests.csproj" />
   </Folder>
 </Solution>
