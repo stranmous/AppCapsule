@@ -2,9 +2,11 @@ using System.Globalization;
 using AppCapsule.Core.Adapters;
 using AppCapsule.Core.Diff;
 using AppCapsule.Core.Engine;
+using AppCapsule.Core.Learn;
 using AppCapsule.Core.Primitives;
 using AppCapsule.Core.Vault;
 using AppCapsule.Core.Vault.Archive;
+using AppCapsule.Windows.Learn;
 using Spectre.Console;
 
 namespace AppCapsule.Cli.Rendering;
@@ -647,6 +649,49 @@ internal static class ConsoleRenderers
         if (output.Report.PostRestoreReauthChecklist.Count > 0)
         {
             RenderBulletSection(console, "Rescue Re-Auth Checklist", output.Report.PostRestoreReauthChecklist, "cyan");
+        }
+    }
+
+    public static void RenderLearnSummary(IAnsiConsole console, WindowsLearnOutcome outcome, LearnRecordingMode mode)
+    {
+        var draft = outcome.Draft;
+        var modeText = mode == LearnRecordingMode.ElevatedKernelEtw ? "Elevated Kernel ETW" : "Standard FSW + HKCU Diff";
+        console.MarkupLine(
+            $"[green]Learn session complete[/] ([bold]{Markup.Escape(modeText)}[/]): " +
+            $"recorded [bold]{outcome.RecordedEvents.Count}[/] event(s), filtered [grey]{draft.FilteredNoiseCount}[/] noise event(s).");
+
+        if (draft.RankedCandidates.Count > 0)
+        {
+            var table = new Table().Border(TableBorder.Rounded);
+            table.AddColumn("Score");
+            table.AddColumn("Kind");
+            table.AddColumn("Candidate Path");
+            table.AddColumn("Touches");
+            table.AddColumn("Signals");
+
+            foreach (var candidate in draft.RankedCandidates)
+            {
+                table.AddRow(
+                    candidate.Score.ToString(CultureInfo.InvariantCulture),
+                    candidate.IsRegistry ? "Registry" : "Files",
+                    Markup.Escape(candidate.CanonicalPath),
+                    candidate.TouchCount.ToString(CultureInfo.InvariantCulture),
+                    Markup.Escape(string.Join(", ", candidate.Reasons)));
+            }
+
+            console.Write(table);
+        }
+
+        RenderBulletSection(console, "Auto-Excluded Secret Files", draft.AutoExcludedFiles, "yellow");
+        RenderBulletSection(console, "Auto-Excluded Secret Keys", draft.AutoExcludedKeys, "yellow");
+
+        if (draft.Validation.IsValid)
+        {
+            console.MarkupLine($"[green]Draft YAML validated and written to:[/] [bold]{Markup.Escape(outcome.OutputPath)}[/]");
+        }
+        else
+        {
+            RenderErrorList(console, $"Draft validation failed ({outcome.OutputPath}):", draft.Validation.Errors);
         }
     }
 

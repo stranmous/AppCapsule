@@ -9,6 +9,7 @@ using AppCapsule.Core.Sources;
 using AppCapsule.Core.Vault;
 using AppCapsule.Core.Vault.Archive;
 using AppCapsule.Windows;
+using AppCapsule.Windows.Learn;
 using AppCapsule.Windows.Rescue;
 using AppCapsule.Windows.Security;
 using Microsoft.Data.Sqlite;
@@ -35,7 +36,10 @@ public sealed class CompositionRoot
         IVaultBlobProtector? blobProtector = null,
         TextReader? stdIn = null,
         IOfflineFileSystem? offlineFileSystem = null,
-        Func<IOfflineFileSystem, IOfflineRegistryHiveReader>? offlineHiveReaderFactory = null)
+        Func<IOfflineFileSystem, IOfflineRegistryHiveReader>? offlineHiveReaderFactory = null,
+        ILearnSessionRecorder? standardLearnRecorder = null,
+        ILearnSessionRecorder? etwLearnRecorder = null,
+        Func<bool>? isElevatedOverride = null)
     {
         VaultPaths = string.IsNullOrWhiteSpace(vaultRoot)
             ? VaultPaths.Default()
@@ -76,6 +80,9 @@ public sealed class CompositionRoot
         GitDirExporter = new GitDirExporter();
         GarbageCollector = new VaultGarbageCollector(VaultPaths, BlobStore);
         RescueReportGenerator = new RescueReportGenerator();
+        StandardLearnRecorder = standardLearnRecorder ?? new StandardLearnRecorder();
+        EtwLearnRecorder = etwLearnRecorder ?? new KernelEtwLearnRecorder(isElevatedOverride);
+        LearnService = new WindowsLearnService(CaptureSource, VaultPaths, StandardLearnRecorder, EtwLearnRecorder);
     }
 
     public VaultPaths VaultPaths { get; }
@@ -113,6 +120,12 @@ public sealed class CompositionRoot
     public VaultGarbageCollector GarbageCollector { get; }
 
     public RescueReportGenerator RescueReportGenerator { get; }
+
+    public ILearnSessionRecorder StandardLearnRecorder { get; }
+
+    public ILearnSessionRecorder EtwLearnRecorder { get; }
+
+    public WindowsLearnService LearnService { get; }
 
     public IOfflineFileSystem? OfflineFileSystem { get; }
 
