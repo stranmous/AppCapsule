@@ -233,7 +233,7 @@ internal static class RestoreCommand
         return command;
     }
 
-    private static Dictionary<string, string>? ParseVolumeOverrides(string[]? rawMappings)
+    internal static Dictionary<string, string>? ParseVolumeOverrides(string[]? rawMappings)
     {
         if (rawMappings is null || rawMappings.Length == 0)
         {
