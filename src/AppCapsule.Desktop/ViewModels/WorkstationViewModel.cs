@@ -8,7 +8,7 @@ namespace AppCapsule.Desktop.ViewModels;
 
 /// <summary>
 /// Interactive Workstation &amp; Adapters view model with category filter chips, channel filter,
-/// search box, profile selector (with Default Workstation fallback), and master-detail inspector (Spec §8.9).
+/// search box, profile selector (with Default Workstation fallback), and master-detail inspector (Spec Â§8.9).
 /// </summary>
 public sealed partial class WorkstationViewModel : ViewModelBase
 {
@@ -91,7 +91,7 @@ public sealed partial class WorkstationViewModel : ViewModelBase
     [RelayCommand]
     public Task CaptureAllAsync(CancellationToken ct = default) => RunSafeAsync(async token =>
     {
-        var result = await _vaultService.TriggerQuickCaptureAsync(SelectedProfile, token).ConfigureAwait(false);
+        var result = await _vaultService.TriggerQuickCaptureAsync(SelectedProfile, token);
         StatusMessage = result.Message;
         if (!result.Succeeded)
         {
@@ -102,7 +102,7 @@ public sealed partial class WorkstationViewModel : ViewModelBase
     [RelayCommand]
     public Task RefreshAsync(CancellationToken ct = default) => RunSafeAsync(async token =>
     {
-        var profileNames = await _vaultService.LoadProfileNamesAsync(token).ConfigureAwait(false);
+        var profileNames = await _vaultService.LoadProfileNamesAsync(token);
         Profiles.Clear();
         if (profileNames.Count == 0)
         {
@@ -121,7 +121,7 @@ public sealed partial class WorkstationViewModel : ViewModelBase
             SelectedProfile = Profiles[0];
         }
 
-        var adapters = await _vaultService.LoadAdaptersAsync(SelectedProfile, token).ConfigureAwait(false);
+        var adapters = await _vaultService.LoadAdaptersAsync(SelectedProfile, token);
         _allAdapters.Clear();
         _allAdapters.AddRange(adapters);
         ApplyFilters();

@@ -18,7 +18,7 @@ public sealed record SnapshotTimelineItem(SnapshotRecord Record)
     public string CreatedUtcDisplay => Record.CreatedUtc.ToUniversalTime().ToString("yyyy-MM-dd HH:mm 'UTC'", CultureInfo.InvariantCulture);
     public string LabelDisplay => string.IsNullOrWhiteSpace(Record.Label) ? "(unlabeled)" : Record.Label;
     public string SizeSummary => FormatBytes(Record.TotalRawBytes) + " raw / " + FormatBytes(Record.TotalStoredBytes) + " stored";
-    public string PickerDisplay => $"{SnapshotId} • {Kind} • {CreatedUtcDisplay}";
+    public string PickerDisplay => $"{SnapshotId} â€¢ {Kind} â€¢ {CreatedUtcDisplay}";
 
     private static string FormatBytes(long bytes) => bytes switch
     {
@@ -31,7 +31,7 @@ public sealed record SnapshotTimelineItem(SnapshotRecord Record)
 /// <summary>
 /// Interactive Snapshots &amp; Semantic Diff view model providing timeline cards, pin toggles,
 /// GC preview, Export Studio (segmented Capsule/Git-Dir), diff path search filter, summary counts,
-/// and one-click Open in Restore jump (Spec §8.9).
+/// and one-click Open in Restore jump (Spec Â§8.9).
 /// </summary>
 public sealed partial class SnapshotsViewModel : ViewModelBase
 {
@@ -150,7 +150,7 @@ public sealed partial class SnapshotsViewModel : ViewModelBase
     [RelayCommand]
     public Task RefreshAsync(CancellationToken ct = default) => RunSafeAsync(async token =>
     {
-        var items = await _vaultService.LoadSnapshotsAsync(token).ConfigureAwait(false);
+        var items = await _vaultService.LoadSnapshotsAsync(token);
         Snapshots.Clear();
         TimelineItems.Clear();
         foreach (var snap in items)
@@ -174,7 +174,7 @@ public sealed partial class SnapshotsViewModel : ViewModelBase
     {
         if (TimelineItems.Count == 0)
         {
-            await RefreshAsync(ct).ConfigureAwait(false);
+            await RefreshAsync(ct);
         }
 
         var idx = -1;
@@ -194,7 +194,7 @@ public sealed partial class SnapshotsViewModel : ViewModelBase
             var baselineIdx = idx + 1 < TimelineItems.Count ? idx + 1 : idx;
             SelectedTimelineItemA = TimelineItems[baselineIdx];
             SelectedSnapshotA = TimelineItems[baselineIdx].Record;
-            await ComputeDiffAsync(ct).ConfigureAwait(false);
+            await ComputeDiffAsync(ct);
         }
     }
 
@@ -207,7 +207,7 @@ public sealed partial class SnapshotsViewModel : ViewModelBase
             return;
         }
 
-        await _openRestoreAction(targetId, false).ConfigureAwait(false);
+        await _openRestoreAction(targetId, false);
     }, ct);
 
     [RelayCommand]
@@ -221,7 +221,7 @@ public sealed partial class SnapshotsViewModel : ViewModelBase
         }
 
         var nextPinned = !snapshot.Pinned;
-        await _vaultService.SetSnapshotPinnedAsync(snapshot.SnapshotId, nextPinned, token).ConfigureAwait(false);
+        await _vaultService.SetSnapshotPinnedAsync(snapshot.SnapshotId, nextPinned, token);
 
         var index = Snapshots.IndexOf(snapshot);
         if (index >= 0)
@@ -259,7 +259,7 @@ public sealed partial class SnapshotsViewModel : ViewModelBase
                 KeepMonthly = GcKeepMonthly,
                 DryRun = true
             },
-            token).ConfigureAwait(false);
+            token);
 
         GcPreviewSummary = string.Create(
             CultureInfo.InvariantCulture,
@@ -280,7 +280,7 @@ public sealed partial class SnapshotsViewModel : ViewModelBase
             SelectedSnapshotA.SnapshotId,
             SelectedSnapshotB.SnapshotId,
             IncludeNoise,
-            token).ConfigureAwait(false);
+            token);
 
         _allDiffRows.Clear();
         _allDiffRows.AddRange(rows);
@@ -303,7 +303,7 @@ public sealed partial class SnapshotsViewModel : ViewModelBase
     [RelayCommand]
     public Task BrowseExportPathAsync(CancellationToken ct = default) => RunSafeAsync(async token =>
     {
-        var picked = await _platformBridge.PickFolderAsync("Select Export Folder", ExportOutputPath, token).ConfigureAwait(false);
+        var picked = await _platformBridge.PickFolderAsync("Select Export Folder", ExportOutputPath, token);
         if (!string.IsNullOrWhiteSpace(picked))
         {
             ExportOutputPath = picked;
@@ -339,7 +339,7 @@ public sealed partial class SnapshotsViewModel : ViewModelBase
                 OutputPath: ExportOutputPath.Trim(),
                 Encrypt: SelectedExportFormat == DesktopExportFormat.Capsule && ExportEncrypt,
                 Passphrase: SelectedExportFormat == DesktopExportFormat.Capsule && ExportEncrypt ? ExportPassphrase : null),
-            token).ConfigureAwait(false);
+            token);
 
         StatusMessage = result.Message;
         if (!result.Succeeded)

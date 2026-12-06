@@ -10,7 +10,7 @@ namespace AppCapsule.Desktop.ViewModels;
 /// <summary>
 /// Interactive Dashboard view model displaying KPI cards, CAS deduplication progress,
 /// live drift pill, recent snapshots with one-click Diff/Restore/Sandbox jump actions,
-/// adapter catalog breakdown, and Quick Launch cards (Spec §8.9).
+/// adapter catalog breakdown, and Quick Launch cards (Spec Â§8.9).
 /// </summary>
 public sealed partial class DashboardViewModel : ViewModelBase
 {
@@ -84,7 +84,7 @@ public sealed partial class DashboardViewModel : ViewModelBase
     [RelayCommand]
     public Task RefreshAsync(CancellationToken ct = default) => RunSafeAsync(async token =>
     {
-        var data = await _vaultService.LoadDashboardAsync(ActiveProfile, token).ConfigureAwait(false);
+        var data = await _vaultService.LoadDashboardAsync(ActiveProfile, token);
         ActiveProfile = data.ActiveProfile;
         LastSnapshotId = data.LastSnapshotId ?? "-";
         LastSnapshotDisplay = data.LastSnapshotUtc is { } utc
@@ -97,7 +97,7 @@ public sealed partial class DashboardViewModel : ViewModelBase
         DriftBadgeText = data.DriftBadgeText;
         HasDrift = data.DriftChangeCount > 0;
 
-        var snapshots = await _vaultService.LoadSnapshotsAsync(token).ConfigureAwait(false);
+        var snapshots = await _vaultService.LoadSnapshotsAsync(token);
         RecentSnapshots.Clear();
         foreach (var snap in snapshots.Take(5))
         {
@@ -106,7 +106,7 @@ public sealed partial class DashboardViewModel : ViewModelBase
 
         HasNoRecentSnapshots = RecentSnapshots.Count == 0;
 
-        var adapters = await _vaultService.LoadAdaptersAsync(ActiveProfile, token).ConfigureAwait(false);
+        var adapters = await _vaultService.LoadAdaptersAsync(ActiveProfile, token);
         TotalAdaptersCount = adapters.Count;
         SystemAdaptersCount = adapters.Count(static a => a.Category == AdapterCategory.System);
         RescueAdaptersCount = adapters.Count(static a => a.Category == AdapterCategory.Rescue);
@@ -118,7 +118,7 @@ public sealed partial class DashboardViewModel : ViewModelBase
     [RelayCommand]
     public Task QuickCaptureAsync(CancellationToken ct = default) => RunSafeAsync(async token =>
     {
-        var result = await _vaultService.TriggerQuickCaptureAsync(ActiveProfile, token).ConfigureAwait(false);
+        var result = await _vaultService.TriggerQuickCaptureAsync(ActiveProfile, token);
         StatusMessage = result.Message;
         if (!result.Succeeded)
         {
@@ -126,7 +126,7 @@ public sealed partial class DashboardViewModel : ViewModelBase
             return;
         }
 
-        var data = await _vaultService.LoadDashboardAsync(ActiveProfile, token).ConfigureAwait(false);
+        var data = await _vaultService.LoadDashboardAsync(ActiveProfile, token);
         ActiveProfile = data.ActiveProfile;
         LastSnapshotId = data.LastSnapshotId ?? "-";
         LastSnapshotDisplay = data.LastSnapshotUtc is { } utc
@@ -135,8 +135,11 @@ public sealed partial class DashboardViewModel : ViewModelBase
         TotalSnapshots = data.TotalSnapshots;
         DeduplicationRatioPercent = data.DeduplicationRatioPercent;
         DeduplicationRatioDisplay = string.Create(CultureInfo.InvariantCulture, $"{data.DeduplicationRatioPercent:F1}%");
+        DriftChangeCount = data.DriftChangeCount;
+        DriftBadgeText = data.DriftBadgeText;
+        HasDrift = data.DriftChangeCount > 0;
 
-        var snapshots = await _vaultService.LoadSnapshotsAsync(token).ConfigureAwait(false);
+        var snapshots = await _vaultService.LoadSnapshotsAsync(token);
         RecentSnapshots.Clear();
         foreach (var snap in snapshots.Take(5))
         {
@@ -149,7 +152,7 @@ public sealed partial class DashboardViewModel : ViewModelBase
     [RelayCommand]
     public Task QuickScanAsync(CancellationToken ct = default) => RunSafeAsync(async token =>
     {
-        var result = await _vaultService.TriggerQuickScanAsync(token).ConfigureAwait(false);
+        var result = await _vaultService.TriggerQuickScanAsync(token);
         StatusMessage = result.Message;
         if (!result.Succeeded)
         {
@@ -165,7 +168,7 @@ public sealed partial class DashboardViewModel : ViewModelBase
             return;
         }
 
-        await _openDiffAction(item.SnapshotId).ConfigureAwait(false);
+        await _openDiffAction(item.SnapshotId);
     }, ct);
 
     [RelayCommand]
@@ -176,7 +179,7 @@ public sealed partial class DashboardViewModel : ViewModelBase
             return;
         }
 
-        await _openRestoreAction(item.SnapshotId, false).ConfigureAwait(false);
+        await _openRestoreAction(item.SnapshotId, false);
     }, ct);
 
     [RelayCommand]
@@ -187,7 +190,7 @@ public sealed partial class DashboardViewModel : ViewModelBase
             return;
         }
 
-        await _openRestoreAction(item.SnapshotId, true).ConfigureAwait(false);
+        await _openRestoreAction(item.SnapshotId, true);
     }, ct);
 
     [RelayCommand]

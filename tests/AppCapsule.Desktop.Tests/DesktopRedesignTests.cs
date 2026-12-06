@@ -194,6 +194,23 @@ public sealed class DesktopRedesignTests
         Assert.Equal("ACTIVE", vm.AutoSnapshotBadgeText);
     }
 
+    [Fact]
+    public async Task DashboardViewModel_QuickCaptureAsync_RefreshesSnapshotsWithoutDuplicatesAndUpdatesDrift()
+    {
+        var vault = new FakeRedesignVaultService();
+        var vm = new DashboardViewModel(vault);
+
+        await vm.RefreshAsync(TestContext.Current.CancellationToken);
+        Assert.Equal(2, vm.RecentSnapshots.Count);
+
+        await vm.QuickCaptureAsync(TestContext.Current.CancellationToken);
+        Assert.Equal(2, vm.RecentSnapshots.Count);
+        Assert.Equal(["snap-02", "snap-01"], vm.RecentSnapshots.Select(s => s.SnapshotId).ToArray());
+        Assert.Equal(3, vm.DriftChangeCount);
+        Assert.Equal("3 drift changes detected", vm.DriftBadgeText);
+        Assert.True(vm.HasDrift);
+    }
+
     private sealed class FakeRedesignVaultService : IDesktopVaultService
     {
         public bool ReturnEmptyProfiles { get; set; }

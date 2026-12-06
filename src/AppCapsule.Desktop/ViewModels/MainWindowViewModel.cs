@@ -9,7 +9,7 @@ namespace AppCapsule.Desktop.ViewModels;
 /// <summary>
 /// Root shell view model hosting the 6 sidebar views, cross-view jump actions,
 /// Dark/Light theme toggle, capability status pills, dismissible top toast banner,
-/// and lazy first-visit data auto-loading (Spec §8.9).
+/// and lazy first-visit data auto-loading (Spec Â§8.9).
 /// </summary>
 public sealed partial class MainWindowViewModel : ViewModelBase
 {
@@ -82,8 +82,8 @@ public sealed partial class MainWindowViewModel : ViewModelBase
         var caps = platformBridge.GetCapabilities();
         _platformBanner = caps.PlatformSummary;
         _capabilityPillText = caps.IsWindowsSandboxAvailable
-            ? (caps.IsElevated ? "Sandbox Ready • Admin" : "Sandbox Ready • Standard")
-            : (caps.IsWindows ? "Windows • Standard" : "Cross-Platform Preview");
+            ? (caps.IsElevated ? "Sandbox Ready â€¢ Admin" : "Sandbox Ready â€¢ Standard")
+            : (caps.IsWindows ? "Windows â€¢ Standard" : "Cross-Platform Preview");
         StatusMessage = "Ready";
     }
 
@@ -133,7 +133,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase
         }
 
         _dashboardLoaded = true;
-        await Dashboard.RefreshAsync(ct).ConfigureAwait(false);
+        await Dashboard.RefreshAsync(ct);
     }
 
     [RelayCommand]
@@ -158,7 +158,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase
     {
         ActiveSection = section;
         CurrentView = ResolveViewModel(section);
-        await TriggerLazyLoadForSectionAsync(section, ct).ConfigureAwait(false);
+        await TriggerLazyLoadForSectionAsync(section, ct);
     }
 
     /// <summary>
@@ -169,7 +169,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase
         ActiveSection = DesktopNavSection.Snapshots;
         CurrentView = Snapshots;
         _snapshotsLoaded = true;
-        await Snapshots.FocusSnapshotAndDiffAsync(snapshotId, ct).ConfigureAwait(false);
+        await Snapshots.FocusSnapshotAndDiffAsync(snapshotId, ct);
         ShowToast($"Opened semantic diff for snapshot '{snapshotId}'.");
     }
 
@@ -184,13 +184,13 @@ public sealed partial class MainWindowViewModel : ViewModelBase
         if (!_restoreSnapshotsLoaded)
         {
             _restoreSnapshotsLoaded = true;
-            await RestoreWizard.RefreshSnapshotsAsync(ct).ConfigureAwait(false);
+            await RestoreWizard.RefreshSnapshotsAsync(ct);
         }
 
-        await RestoreWizard.InspectTargetAsync(ct).ConfigureAwait(false);
+        await RestoreWizard.InspectTargetAsync(ct);
         if (autoRunSandbox)
         {
-            await RestoreWizard.TestInSandboxAsync(ct).ConfigureAwait(false);
+            await RestoreWizard.TestInSandboxAsync(ct);
             ShowToast($"Sandbox check finished for '{snapshotId}'.");
         }
         else
@@ -234,27 +234,27 @@ public sealed partial class MainWindowViewModel : ViewModelBase
         {
             case DesktopNavSection.Dashboard when !_dashboardLoaded:
                 _dashboardLoaded = true;
-                await Dashboard.RefreshAsync(ct).ConfigureAwait(false);
+                await Dashboard.RefreshAsync(ct);
                 break;
 
             case DesktopNavSection.Workstation when !_workstationLoaded:
                 _workstationLoaded = true;
-                await Workstation.RefreshAsync(ct).ConfigureAwait(false);
+                await Workstation.RefreshAsync(ct);
                 break;
 
             case DesktopNavSection.Snapshots when !_snapshotsLoaded:
                 _snapshotsLoaded = true;
-                await Snapshots.RefreshAsync(ct).ConfigureAwait(false);
+                await Snapshots.RefreshAsync(ct);
                 break;
 
             case DesktopNavSection.RestoreWizard when !_restoreSnapshotsLoaded:
                 _restoreSnapshotsLoaded = true;
-                await RestoreWizard.RefreshSnapshotsAsync(ct).ConfigureAwait(false);
+                await RestoreWizard.RefreshSnapshotsAsync(ct);
                 break;
 
             case DesktopNavSection.Schedule when !_scheduleLoaded:
                 _scheduleLoaded = true;
-                await Schedule.RefreshAsync(ct).ConfigureAwait(false);
+                await Schedule.RefreshAsync(ct);
                 break;
         }
     }
