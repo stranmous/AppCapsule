@@ -38,11 +38,11 @@ Global options: `--vault <path>` (overrides `APPCAPSULE_VAULT` / `%LOCALAPPDATA%
 
 *(Internal hidden mode: `capsule --elevated-worker --pipe <name> --target-user-sid <sid> --token-file <path>` in `src/AppCapsule.Cli/Commands/ElevatedWorkerCommand.cs`.)*
 
-## Built-In Adapter Inventory (22 Manifests)
+## Built-In Adapter Inventory (30 Manifests)
 
 All built-in manifests live under `adapters/` and validate against [adapters/schema/adapter.schema.json](adapters/schema/adapter.schema.json):
 
-- **12 Applications (`adapters/apps/`):** `7zip`, `equalizer-apo`, `everything`, `git`, `notepadplusplus`, `obs-studio`, `powershell`, `powertoys`, `putty`, `sharex`, `vscode`, `windows-terminal`.
+- **20 Applications (`adapters/apps/`):** `7zip`, `alacritty`, `autohotkey`, `cursor`, `equalizer-apo`, `everything`, `flow-launcher`, `git`, `notepadplusplus`, `obs-studio`, `oh-my-posh`, `powershell`, `powertoys`, `putty`, `sharex`, `starship`, `vscode`, `wezterm`, `windows-terminal`, `windsurf`.
 - **8 Windows System & Dev Inventories (`adapters/system/`):** `system-dev-packages` (`winget/config.winget` DSC v3 + `packages/dev-tools.json`), `system-env-path`, `system-explorer-tweaks`, `system-fonts`, `system-hosts`, `system-ssh-safe`, `system-startup-tasks`, `system-wsl`.
 - **2 Offline Rescue-Only (`adapters/rescue/`):** `rescue-browser-bookmarks`, `rescue-wifi-profiles` (`supportLevel: rescue_only` — excluded from plain `git-dir` exports and never auto-applied on `capsule restore`).
 

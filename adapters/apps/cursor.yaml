@@ -1,0 +1,49 @@
+schemaVersion: 1
+id: cursor
+name: Cursor IDE
+version: "1.0.0"
+category: dev
+supportLevel: verified
+processesToClose: ["Cursor.exe"]
+requiresElevation: false
+
+channels:
+  win32:
+    detect:
+      wingetId: Anysphere.Cursor
+      paths: ["%APPDATA%/Cursor/User"]
+  portable:
+    detect:
+      paths: ["%LOCALAPPDATA%/Programs/cursor/data/user-data/User"]
+    rootOverride: "%LOCALAPPDATA%/Programs/cursor/data/user-data/User"
+
+items:
+  - id: settings
+    type: json-subset
+    restoreMode: merge
+    path: "%APPDATA%/Cursor/User/settings.json"
+    rewritePaths: true
+
+  - id: user-files
+    type: file-glob
+    restoreMode: replace
+    path: "%APPDATA%/Cursor/User"
+    include:
+      - "keybindings.json"
+      - "tasks.json"
+      - "mcp.json"
+      - "snippets/**/*"
+      - "profiles/**/*"
+    exclude:
+      - "**/globalStorage/**"
+      - "**/workspaceStorage/**"
+      - "**/History/**"
+      - "**/Cache/**"
+      - "**/CachedData/**"
+      - "**/*token*"
+      - "**/*secret*"
+    rewritePaths: true
+    allowLargeAssets: false
+
+postRestoreNotes:
+  - "Sign back in to your Cursor account and re-enter any AI provider API keys after restore."

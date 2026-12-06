@@ -1,0 +1,39 @@
+schemaVersion: 1
+id: autohotkey
+name: AutoHotkey
+version: "1.0.0"
+category: utility
+supportLevel: verified
+processesToClose: ["AutoHotkey.exe", "AutoHotkey64.exe", "AutoHotkey32.exe"]
+requiresElevation: false
+
+channels:
+  win32:
+    detect:
+      wingetId: AutoHotkey.AutoHotkey
+      paths: ["%USERPROFILE%/Documents/AutoHotkey"]
+  scoop:
+    detect:
+      paths: ["%USERPROFILE%/scoop/apps/autohotkey/current"]
+    rootOverride: "%USERPROFILE%/Documents/AutoHotkey"
+  portable:
+    detect:
+      paths: ["%USERPROFILE%/Documents/AutoHotkey"]
+
+items:
+  - id: scripts-and-configs
+    type: file-glob
+    restoreMode: replace
+    path: "%USERPROFILE%/Documents/AutoHotkey"
+    include:
+      - "**/*.ahk"
+      - "**/*.ini"
+    exclude:
+      - "**/*.log"
+      - "**/*.tmp"
+      - "**/Cache/**"
+    rewritePaths: true
+    allowLargeAssets: false
+
+postRestoreNotes:
+  - "Review restored .ahk scripts and re-enable any startup shortcuts you want launched automatically."

@@ -19,17 +19,25 @@ public sealed class BuiltInAdaptersTests
     private static readonly string[] ExpectedAppIds =
     [
         "7zip",
+        "alacritty",
+        "autohotkey",
+        "cursor",
         "equalizer-apo",
         "everything",
+        "flow-launcher",
         "git",
         "notepadplusplus",
         "obs-studio",
+        "oh-my-posh",
         "powershell",
         "powertoys",
         "putty",
         "sharex",
+        "starship",
         "vscode",
-        "windows-terminal"
+        "wezterm",
+        "windows-terminal",
+        "windsurf"
     ];
 
     private static readonly string[] ExpectedSystemIds =
@@ -51,7 +59,7 @@ public sealed class BuiltInAdaptersTests
     ];
 
     [Fact]
-    public void BuiltInAdapters_LoadAll20Manifests_AndPassSchemaAndHookValidation()
+    public void BuiltInAdapters_LoadAll30Manifests_AndPassSchemaAndHookValidation()
     {
         var adaptersRoot = FindAdaptersRoot();
         var appsDir = Path.Combine(adaptersRoot, "apps");
@@ -68,10 +76,10 @@ public sealed class BuiltInAdaptersTests
         var rescueManifests = loader.LoadAll(rescueDir);
         var allManifests = loader.LoadAll(adaptersRoot);
 
-        Assert.Equal(12, appManifests.Count);
+        Assert.Equal(20, appManifests.Count);
         Assert.Equal(8, systemManifests.Count);
         Assert.Equal(2, rescueManifests.Count);
-        Assert.Equal(22, allManifests.Count);
+        Assert.Equal(30, allManifests.Count);
 
         Assert.Equal(ExpectedAppIds, appManifests.Select(static m => m.Id).OrderBy(static id => id, StringComparer.Ordinal).ToArray());
         Assert.Equal(ExpectedSystemIds, systemManifests.Select(static m => m.Id).OrderBy(static id => id, StringComparer.Ordinal).ToArray());

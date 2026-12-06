@@ -1,0 +1,40 @@
+schemaVersion: 1
+id: alacritty
+name: Alacritty
+version: "1.0.0"
+category: dev
+supportLevel: verified
+processesToClose: ["alacritty.exe"]
+requiresElevation: false
+
+channels:
+  win32:
+    detect:
+      wingetId: Alacritty.Alacritty
+      paths: ["%APPDATA%/alacritty"]
+  scoop:
+    detect:
+      paths: ["%USERPROFILE%/scoop/apps/alacritty/current"]
+    rootOverride: "%APPDATA%/alacritty"
+  portable:
+    detect:
+      paths: ["%APPDATA%/alacritty"]
+
+items:
+  - id: config-files
+    type: file-glob
+    restoreMode: replace
+    path: "%APPDATA%/alacritty"
+    include:
+      - "alacritty.toml"
+      - "alacritty.yml"
+      - "**/*.toml"
+      - "**/*.yml"
+    exclude:
+      - "**/*.log"
+      - "**/*.tmp"
+    rewritePaths: true
+    allowLargeAssets: false
+
+postRestoreNotes:
+  - "Verify fonts and shell executable paths referenced in alacritty.toml exist on the target machine."

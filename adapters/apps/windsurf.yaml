@@ -1,0 +1,48 @@
+schemaVersion: 1
+id: windsurf
+name: Windsurf IDE
+version: "1.0.0"
+category: dev
+supportLevel: verified
+processesToClose: ["Windsurf.exe"]
+requiresElevation: false
+
+channels:
+  win32:
+    detect:
+      wingetId: Codeium.Windsurf
+      paths: ["%APPDATA%/Windsurf/User"]
+  portable:
+    detect:
+      paths: ["%LOCALAPPDATA%/Programs/Windsurf/data/user-data/User"]
+    rootOverride: "%LOCALAPPDATA%/Programs/Windsurf/data/user-data/User"
+
+items:
+  - id: settings
+    type: json-subset
+    restoreMode: merge
+    path: "%APPDATA%/Windsurf/User/settings.json"
+    rewritePaths: true
+
+  - id: user-files
+    type: file-glob
+    restoreMode: replace
+    path: "%APPDATA%/Windsurf/User"
+    include:
+      - "keybindings.json"
+      - "tasks.json"
+      - "snippets/**/*"
+      - "profiles/**/*"
+    exclude:
+      - "**/globalStorage/**"
+      - "**/workspaceStorage/**"
+      - "**/History/**"
+      - "**/Cache/**"
+      - "**/CachedData/**"
+      - "**/*token*"
+      - "**/*secret*"
+    rewritePaths: true
+    allowLargeAssets: false
+
+postRestoreNotes:
+  - "Sign back in to your Windsurf / Codeium account and re-enter any API keys after restore."

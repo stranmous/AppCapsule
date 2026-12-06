@@ -13,7 +13,7 @@ public sealed class WindowsHookRegistryAdapterSyncTests
 
         var loader = new AdapterLoader();
         var sourceManifests = loader.LoadAll(repoAdaptersDir);
-        Assert.Equal(22, sourceManifests.Count);
+        Assert.Equal(30, sourceManifests.Count);
 
         foreach (var manifest in sourceManifests)
         {
@@ -42,19 +42,19 @@ public sealed class WindowsHookRegistryAdapterSyncTests
         Assert.True(Directory.Exists(cliAdaptersDir), $"Expected copied adapters directory at '{cliAdaptersDir}'.");
 
         var copiedManifests = loader.LoadAll(cliAdaptersDir);
-        Assert.Equal(22, copiedManifests.Count);
+        Assert.Equal(30, copiedManifests.Count);
         Assert.Equal(
             sourceManifests.Select(static m => m.Id),
             copiedManifests.Select(static m => m.Id));
 
-        Assert.Equal(12, Directory.EnumerateFiles(Path.Combine(cliAdaptersDir, "apps"), "*.yaml").Count());
+        Assert.Equal(20, Directory.EnumerateFiles(Path.Combine(cliAdaptersDir, "apps"), "*.yaml").Count());
         Assert.Equal(8, Directory.EnumerateFiles(Path.Combine(cliAdaptersDir, "system"), "*.yaml").Count());
         Assert.Equal(2, Directory.EnumerateFiles(Path.Combine(cliAdaptersDir, "rescue"), "*.yaml").Count());
 
         // Also ensure test/referencing output directory received the copied adapters.
         var localOutputAdaptersDir = Path.Combine(AppContext.BaseDirectory, "adapters");
         Assert.True(Directory.Exists(localOutputAdaptersDir), $"Expected referenced adapters directory at '{localOutputAdaptersDir}'.");
-        Assert.Equal(22, loader.LoadAll(localOutputAdaptersDir).Count);
+        Assert.Equal(30, loader.LoadAll(localOutputAdaptersDir).Count);
     }
 
     [Fact]
