@@ -66,7 +66,7 @@
 
 ### Reviewer Sign-off
 
-- **Reviewer (`antigravity` | `cloud` | `user`):** `Pending`
-- **Review Date (UTC):** `Pending`
-- **Verification on Target Host:** `Pending`
-- **Sign-off Notes:** `Pending local Windows dotnet test AppCapsule.slnx verification before merge to main`
+- **Reviewer (`antigravity` | `cloud` | `user`):** `antigravity`
+- **Review Date (UTC):** `2026-12-06T11:27:00Z`
+- **Verification on Target Host:** `Windows 10/11 x64 (.NET 10.0.404): dotnet build AppCapsule.slnx (0W/0E), dotnet test AppCapsule.slnx (203/203 passed), Core Release AOT analyzer (0W/0E).`
+- **Sign-off Notes:** `Audited and merged after applying 4 PS 5.1 fixes in SandboxVerifyScriptRenderer.cs (Invoke-NativeCommand stderr handling under ErrorActionPreference=Stop, undo flag parity without --yes, $sandboxVault / pre-restore timestamp exclusion in semantic scan, and explicit .ToArray() JSON serialization for arrays).`

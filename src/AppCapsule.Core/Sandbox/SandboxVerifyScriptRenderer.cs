@@ -139,6 +139,20 @@ public sealed partial class SandboxVerifyScriptRenderer
                 Write-VerifyLog "FAILURE [$AdapterId] ($Target): $Reason"
             }
 
+            function Invoke-NativeCommand {
+                param(
+                    [string]$Exe,
+                    [string[]]$CommandArgs
+                )
+                $prevEap = $ErrorActionPreference
+                $ErrorActionPreference = 'Continue'
+                try {
+                    & $Exe @CommandArgs 2>&1
+                } finally {
+                    $ErrorActionPreference = $prevEap
+                }
+            }
+
             function Test-JsoncFile {
                 param([string]$FilePath)
                 $raw = [System.IO.File]::ReadAllText($FilePath, [System.Text.Encoding]::UTF8)
@@ -206,7 +220,7 @@ public sealed partial class SandboxVerifyScriptRenderer
                     $wingetConfig = Join-Path (Join-Path $roInput 'winget') 'config.winget'
                     if (Test-Path -LiteralPath $wingetConfig) {
                         Write-VerifyLog "Running winget configure from $wingetConfig"
-                        $wingetOutput = & winget.exe 'configure' '--file' $wingetConfig '--accept-configuration-agreements' '--disable-interactivity' 2>&1
+                        $wingetOutput = Invoke-NativeCommand -Exe 'winget.exe' -CommandArgs @('configure', '--file', $wingetConfig, '--accept-configuration-agreements', '--disable-interactivity')
                         foreach ($line in $wingetOutput) { Write-VerifyLog "winget: $line" }
                         if ($LASTEXITCODE -ne 0) {
                             Add-VerifyFailure -AdapterId 'winget' -Target $wingetConfig -Reason "winget configure exited with code $LASTEXITCODE."
@@ -215,6 +229,8 @@ public sealed partial class SandboxVerifyScriptRenderer
                         Write-VerifyLog "Skipping winget configure: $wingetConfig not present."
                     }
                 }
+
+                $beforeRestoreUtc = [DateTime]::UtcNow.AddSeconds(-2)
 
                 $restoreArgs = New-Object System.Collections.Generic.List[string]
                 $restoreArgs.Add('restore')
@@ -244,7 +260,7 @@ public sealed partial class SandboxVerifyScriptRenderer
         sb.Append("""
 
                 Write-VerifyLog ("Running capsule restore with args: " + ($restoreArgs -join ' '))
-                $restoreOutput = & $capsuleExe @restoreArgs 2>&1
+                $restoreOutput = Invoke-NativeCommand -Exe $capsuleExe -CommandArgs $restoreArgs.ToArray()
                 foreach ($line in $restoreOutput) { Write-VerifyLog "restore: $line" }
                 if ($LASTEXITCODE -ne 0) {
                     $exitCode = $LASTEXITCODE
@@ -279,6 +295,8 @@ public sealed partial class SandboxVerifyScriptRenderer
                     if ([string]::IsNullOrWhiteSpace($root) -or (-not (Test-Path -LiteralPath $root))) { continue }
                     $restoredFiles = Get-ChildItem -LiteralPath $root -Recurse -File -ErrorAction SilentlyContinue
                     foreach ($file in $restoredFiles) {
+                        if ($file.FullName.StartsWith($sandboxVault, [StringComparison]::OrdinalIgnoreCase)) { continue }
+                        if ($file.LastWriteTimeUtc -lt $beforeRestoreUtc) { continue }
                         $ext = $file.Extension.ToLowerInvariant()
                         try {
                             if ($ext -eq '.json' -or $ext -eq '.jsonc') {
@@ -297,8 +315,8 @@ public sealed partial class SandboxVerifyScriptRenderer
                     }
                 }
 
-                Write-VerifyLog 'Running capsule undo --yes verification.'
-                $undoOutput = & $capsuleExe 'undo' '--vault' $sandboxVault '--yes' 2>&1
+                Write-VerifyLog 'Running capsule undo verification.'
+                $undoOutput = Invoke-NativeCommand -Exe $capsuleExe -CommandArgs @('undo', '--vault', $sandboxVault)
                 foreach ($line in $undoOutput) { Write-VerifyLog "undo: $line" }
                 if ($LASTEXITCODE -eq 0) {
                     $undoVerified = $true
@@ -327,9 +345,9 @@ public sealed partial class SandboxVerifyScriptRenderer
                 $passed = ($failures.Count -eq 0) -and $undoVerified -and ($exitCode -eq 0)
                 $reportObj = [ordered]@{
                     passed              = $passed
-                    adaptersVerified    = @($adaptersVerified)
-                    adaptersSkippedMsix = @($adaptersSkippedMsix)
-                    failures            = @($failures)
+                    adaptersVerified    = $adaptersVerified.ToArray()
+                    adaptersSkippedMsix = $adaptersSkippedMsix.ToArray()
+                    failures            = $failures.ToArray()
                     undoVerified        = $undoVerified
                     durationMs          = [long]$stopwatch.ElapsedMilliseconds
                     exitCode            = [int]$exitCode

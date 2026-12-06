@@ -112,7 +112,11 @@ public sealed class SandboxCoreTests : IDisposable
         Assert.Contains("'--keyfile'", script);
         Assert.Contains("'my-verify.key'", script);
         Assert.Contains("capsule.exe", script);
-        Assert.Contains("'undo'", script);
+        Assert.Contains("Invoke-NativeCommand", script);
+        Assert.Contains("'undo', '--vault', $sandboxVault", script);
+        Assert.DoesNotContain("'undo' '--vault' $sandboxVault '--yes'", script);
+        Assert.Contains("$beforeRestoreUtc", script);
+        Assert.Contains("$adaptersVerified.ToArray()", script);
         Assert.Contains("sandbox-report.json", script);
 
         // Reject newline/control character injection in volume mapping value
