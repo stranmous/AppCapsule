@@ -539,7 +539,98 @@ public sealed class LiveWindowsSource : ICaptureSource
             }
         }
 
+        if (string.Equals(manifest.Id, "powershell", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(probe.WingetId, "Microsoft.PowerShell", StringComparison.OrdinalIgnoreCase))
+        {
+            return TryResolvePowerShellVersion();
+        }
+
         return null;
+    }
+
+    internal static string? TryResolvePowerShellVersion()
+    {
+        var candidatePaths = new List<string>();
+        var pf = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
+        if (!string.IsNullOrWhiteSpace(pf))
+        {
+            candidatePaths.Add(Path.Combine(pf, "PowerShell", "7", "pwsh.exe"));
+        }
+
+        var pathEnv = Environment.GetEnvironmentVariable("PATH");
+        if (!string.IsNullOrWhiteSpace(pathEnv))
+        {
+            foreach (var dir in pathEnv.Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+            {
+                if (!string.IsNullOrWhiteSpace(dir))
+                {
+                    candidatePaths.Add(Path.Combine(dir, "pwsh.exe"));
+                }
+            }
+        }
+
+        foreach (var candidate in candidatePaths.Distinct(StringComparer.OrdinalIgnoreCase))
+        {
+            if (!File.Exists(candidate))
+            {
+                continue;
+            }
+
+            try
+            {
+                var info = FileVersionInfo.GetVersionInfo(candidate);
+                var normalized = NormalizePowerShellVersion(info.ProductVersion)
+                    ?? NormalizePowerShellVersion(info.FileVersion);
+                if (!string.IsNullOrWhiteSpace(normalized))
+                {
+                    return normalized;
+                }
+            }
+            catch
+            {
+                // Fall back cleanly if pwsh.exe version metadata cannot be read.
+            }
+        }
+
+        try
+        {
+            using var engine3 = Win32Registry.LocalMachine.OpenSubKey(@"SOFTWARE\Microsoft\PowerShell\3\PowerShellEngine", writable: false);
+            var ps5Version = NormalizePowerShellVersion(engine3?.GetValue("PowerShellVersion") as string);
+            if (!string.IsNullOrWhiteSpace(ps5Version))
+            {
+                return ps5Version;
+            }
+
+            using var engine1 = Win32Registry.LocalMachine.OpenSubKey(@"SOFTWARE\Microsoft\PowerShell\1\PowerShellEngine", writable: false);
+            return NormalizePowerShellVersion(engine1?.GetValue("PowerShellVersion") as string);
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    internal static string? NormalizePowerShellVersion(string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw))
+        {
+            return null;
+        }
+
+        var trimmed = raw.Trim();
+        var plusIdx = trimmed.IndexOf('+', StringComparison.Ordinal);
+        if (plusIdx > 0)
+        {
+            trimmed = trimmed[..plusIdx].Trim();
+        }
+
+        var spaceIdx = trimmed.IndexOf(' ', StringComparison.Ordinal);
+        if (spaceIdx > 0)
+        {
+            trimmed = trimmed[..spaceIdx].Trim();
+        }
+
+        return string.IsNullOrWhiteSpace(trimmed) ? null : trimmed;
     }
 
     internal UninstallEntry? FindUninstallMatch(

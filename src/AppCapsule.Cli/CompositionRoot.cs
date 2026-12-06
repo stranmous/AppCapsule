@@ -5,12 +5,14 @@ using AppCapsule.Core.Adapters;
 using AppCapsule.Core.Diff;
 using AppCapsule.Core.Engine;
 using AppCapsule.Core.Hooks;
+using AppCapsule.Core.Sandbox;
 using AppCapsule.Core.Sources;
 using AppCapsule.Core.Vault;
 using AppCapsule.Core.Vault.Archive;
 using AppCapsule.Windows;
 using AppCapsule.Windows.Learn;
 using AppCapsule.Windows.Rescue;
+using AppCapsule.Windows.Sandbox;
 using AppCapsule.Windows.Security;
 using Microsoft.Data.Sqlite;
 using Spectre.Console;
@@ -39,7 +41,9 @@ public sealed class CompositionRoot
         Func<IOfflineFileSystem, IOfflineRegistryHiveReader>? offlineHiveReaderFactory = null,
         ILearnSessionRecorder? standardLearnRecorder = null,
         ILearnSessionRecorder? etwLearnRecorder = null,
-        Func<bool>? isElevatedOverride = null)
+        Func<bool>? isElevatedOverride = null,
+        ISandboxProcessRunner? sandboxProcessRunner = null,
+        string? sandboxCapsuleExecutablePath = null)
     {
         VaultPaths = string.IsNullOrWhiteSpace(vaultRoot)
             ? VaultPaths.Default()
@@ -83,6 +87,15 @@ public sealed class CompositionRoot
         StandardLearnRecorder = standardLearnRecorder ?? new StandardLearnRecorder();
         EtwLearnRecorder = etwLearnRecorder ?? new KernelEtwLearnRecorder(isElevatedOverride);
         LearnService = new WindowsLearnService(CaptureSource, VaultPaths, StandardLearnRecorder, EtwLearnRecorder);
+        SandboxVerificationService = new WindowsSandboxVerificationService(
+            Repository,
+            BlobStore,
+            ArchiveService,
+            BlobProtector,
+            BuiltInAdaptersDir,
+            VaultPaths.CustomAdaptersDir,
+            sandboxProcessRunner,
+            sandboxCapsuleExecutablePath);
     }
 
     public VaultPaths VaultPaths { get; }
@@ -126,6 +139,8 @@ public sealed class CompositionRoot
     public ILearnSessionRecorder EtwLearnRecorder { get; }
 
     public WindowsLearnService LearnService { get; }
+
+    public WindowsSandboxVerificationService SandboxVerificationService { get; }
 
     public IOfflineFileSystem? OfflineFileSystem { get; }
 
@@ -270,6 +285,7 @@ public sealed class CompositionRoot
         catch (Exception ex) when (
             ex is CapsuleArchiveSecurityException
                 or GitDirExportSecurityException
+                or SandboxSecretPolicyException
                 or System.Security.Cryptography.CryptographicException
                 or DirectoryNotFoundException
                 or InvalidDataException

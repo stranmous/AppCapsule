@@ -278,6 +278,16 @@ public sealed partial class DevPackagesInventoryHook : ICustomAdapterHook
             }
         }
 
+        if (commands.Count > 0)
+        {
+            const string summaryNote =
+                "Apply exported winget packages with 'winget configure winget/config.winget' and review recommended scoop/choco/npm/pipx/cargo/dotnet install commands.";
+            if (!checklist.Contains(summaryNote, StringComparer.Ordinal))
+            {
+                checklist.Add(summaryNote);
+            }
+        }
+
         return new RestoreStageResult
         {
             RecommendedCommands = commands.AsReadOnly(),

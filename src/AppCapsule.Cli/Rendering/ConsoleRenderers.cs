@@ -4,6 +4,7 @@ using AppCapsule.Core.Diff;
 using AppCapsule.Core.Engine;
 using AppCapsule.Core.Learn;
 using AppCapsule.Core.Primitives;
+using AppCapsule.Core.Sandbox;
 using AppCapsule.Core.Vault;
 using AppCapsule.Core.Vault.Archive;
 using AppCapsule.Windows.Learn;
@@ -403,7 +404,7 @@ internal static class ConsoleRenderers
             $"{unchangedCount} unchanged.");
     }
 
-    public static void RenderRestorePreview(IAnsiConsole console, RestorePlan plan)
+    public static void RenderRestorePreview(IAnsiConsole console, RestorePlan plan, bool compactForApply = false)
     {
         console.MarkupLine($"Restore Preview for snapshot [bold]{Markup.Escape(plan.SourceSnapshotId)}[/]");
 
@@ -472,7 +473,7 @@ internal static class ConsoleRenderers
             RenderBulletSection(console, "Compatibility Checks", issueLines, "yellow");
         }
 
-        if (plan.DetectedLocks.Count > 0)
+        if (!compactForApply && plan.DetectedLocks.Count > 0)
         {
             RenderLocksTable(console, plan.DetectedLocks);
         }
@@ -480,8 +481,11 @@ internal static class ConsoleRenderers
         RenderBulletSection(console, "Missing Referenced Paths", plan.MissingReferencedPaths, "yellow");
         RenderBulletSection(console, "Recommended Commands", plan.RecommendedCommands, "cyan");
         RenderBulletSection(console, "Validation Errors", plan.ValidationErrors, "red");
-        RenderBulletSection(console, "Warnings", plan.Warnings, "yellow");
-        RenderBulletSection(console, "Post-Restore Checklist", plan.Checklist, "cyan");
+        if (!compactForApply)
+        {
+            RenderBulletSection(console, "Warnings", plan.Warnings, "yellow");
+            RenderBulletSection(console, "Post-Restore Checklist", plan.Checklist, "cyan");
+        }
     }
 
     public static void RenderRestoreExecutionResult(
@@ -692,6 +696,42 @@ internal static class ConsoleRenderers
         else
         {
             RenderErrorList(console, $"Draft validation failed ({outcome.OutputPath}):", draft.Validation.Errors);
+        }
+    }
+
+    public static void RenderSandboxReport(
+        IAnsiConsole console,
+        IAnsiConsole errorConsole,
+        SandboxReport report)
+    {
+        var heading = report.Passed
+            ? "[green]Windows Sandbox Verification PASSED[/]"
+            : "[red]Windows Sandbox Verification FAILED[/]";
+        console.MarkupLine(heading);
+
+        var summary = new Table().Border(TableBorder.Rounded);
+        summary.AddColumn("Metric");
+        summary.AddColumn("Value");
+        summary.AddRow("Adapters Verified", report.AdaptersVerified.Count.ToString(CultureInfo.InvariantCulture));
+        summary.AddRow("Skipped (MSIX Uninstalled)", report.AdaptersSkippedMsix.Count.ToString(CultureInfo.InvariantCulture));
+        summary.AddRow("Undo Verified", report.UndoVerified ? "[green]Yes[/]" : "[red]No[/]");
+        summary.AddRow("Duration", $"{report.DurationMs.ToString("N0", CultureInfo.InvariantCulture)} ms");
+        summary.AddRow("Failures", report.Failures.Count.ToString(CultureInfo.InvariantCulture));
+        console.Write(summary);
+
+        if (report.AdaptersSkippedMsix.Count > 0)
+        {
+            RenderBulletSection(console, "Skipped MSIX Adapters", report.AdaptersSkippedMsix, "yellow");
+        }
+
+        if (report.Failures.Count > 0)
+        {
+            errorConsole.MarkupLine("[red]Sandbox Verification Failures:[/]");
+            foreach (var failure in report.Failures)
+            {
+                errorConsole.MarkupLine(
+                    $"  [red]-[/] [[{Markup.Escape(failure.AdapterId)}]] {Markup.Escape(failure.Target)}: {Markup.Escape(failure.Reason)}");
+            }
         }
     }
 
